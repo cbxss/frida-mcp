@@ -1,17 +1,31 @@
 """Hook and script operations."""
 
 import json
+import re
 import time as time_module
 from threading import Event, Lock
 
-from .session import get_session
+from .agent import get_java_bridge_source
+from .session import FridaSession, get_session
+
+
+def create_script(fs: FridaSession, js_code: str):
+    """Create a script, adding the Java bridge when the code uses it.
+
+    Frida 17 no longer provides a global `Java`. The bridge is large, so scripts
+    that never mention it are left alone. A frida-compile bundle ("📦") carries
+    its own imports and can't be prefixed.
+    """
+    if re.search(r"\bJava\b", js_code) and not js_code.startswith("📦"):
+        js_code = f"{get_java_bridge_source()}\n{js_code}"
+    return fs.session.create_script(js_code)
 
 
 def run_script_sync(js_code: str, timeout_ms: int = 5000):
     """Run a Frida script and wait for it to send a result."""
     fs = get_session()
 
-    script = fs.session.create_script(js_code)
+    script = create_script(fs, js_code)
     result = {"payload": None, "error": None}
     done_event = Event()
 
@@ -45,7 +59,7 @@ def run_script(js_code: str, timeout_ms: int = 2000):
     """Execute custom Frida JavaScript code and collect messages."""
     fs = get_session()
 
-    script = fs.session.create_script(js_code)
+    script = create_script(fs, js_code)
     result = {"messages": []}
     message_event = Event()
     error_event = Event()
@@ -89,7 +103,7 @@ def install_hook(js_code: str, name: str = None) -> dict:
     """Install a persistent hook script that stays active and collects messages."""
     fs = get_session()
 
-    script = fs.session.create_script(js_code)
+    script = create_script(fs, js_code)
     hook_name = name or f"hook_{len(fs.persistent_scripts)}"
 
     def on_message(message, data):
@@ -186,7 +200,7 @@ def hook_native(module: str, offset: str, name: str = None) -> dict:
         }
     '''
 
-    script = fs.session.create_script(js_code)
+    script = create_script(fs, js_code)
 
     def on_message(message, data):
         if message["type"] == "send":

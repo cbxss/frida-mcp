@@ -2,10 +2,13 @@
 
 MCP server for Frida-based mobile security testing. Exposes Frida functionality as MCP tools for AI-assisted security research.
 
+Implements the MCP 2026-07-28 specification over stdio, and still accepts clients that use the older handshake versions (2024-11-05 to 2025-11-25).
+
 ## Requirements
 
 - Python 3.11+
-- Frida server running on target device
+- Node.js, to build the Frida agent
+- Frida server 17.x running on the target device, ideally the same version as the installed `frida` package
 - ADB access for Android devices
 - Rooted device (for most operations)
 
@@ -23,6 +26,8 @@ cd agent
 npm install
 npm run build
 ```
+
+This writes `_agent.js` and `_java_bridge.js`. Set `FRIDA_MCP_AGENT_PATH` and `FRIDA_MCP_JAVA_BRIDGE_PATH` if you keep them elsewhere.
 
 ## Add to Claude Code
 
@@ -104,6 +109,16 @@ claude mcp add frida-mcp -- frida-mcp
 | `run_script` | Execute custom Frida JavaScript code |
 | `run_java` | Run JavaScript within Java.performNow context |
 
+## Development
+
+```bash
+uv sync
+uv run ruff check
+uv run pytest
+```
+
+`tests/test_live.py` attaches Frida to a local process. It runs on Linux once the agent is built, and needs root or `kernel.yama.ptrace_scope=0`.
+
 ## Usage Example
 
 ```
@@ -119,3 +134,5 @@ claude mcp add frida-mcp -- frida-mcp
 - SELinux is automatically set to permissive mode when connecting (required for Frida injection on many devices)
 - The `spawn=true` option uses ADB-based launch which is more reliable than Frida's native spawn
 - Multi-session support allows attaching to multiple apps/devices simultaneously
+- Frida 17 no longer provides a global `Java`. `run_script` and `install_hook` add it when the script mentions `Java`
+- Scripts for Frida 16 that use removed calls such as `Memory.readByteArray(ptr, n)` or `Module.findExportByName(lib, name)` need the [Frida 17 replacements](https://frida.re/news/2025/05/17/frida-17-0-0-released/)

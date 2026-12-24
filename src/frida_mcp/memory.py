@@ -2,8 +2,8 @@
 
 import json
 
-from .session import get_api, with_timeout
 from .hooks import run_script_sync
+from .session import get_api, with_timeout
 
 
 def memory_list_modules() -> list[dict]:
@@ -41,7 +41,7 @@ def memory_write(address: str, hex_bytes: str) -> dict:
         }
         try {
             Memory.protect(addr, arr.length, 'rwx');
-            Memory.writeByteArray(addr, arr);
+            addr.writeByteArray(arr);
             send({success: true, address: addr.toString(), bytes_written: arr.length});
         } catch(e) {
             send({success: false, error: e.message});

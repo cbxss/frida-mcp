@@ -5,9 +5,9 @@ import time as time_module
 
 import frida
 
-from .session import registry
 from .adb import adb_shell, ensure_selinux_permissive, wait_for_pid
 from .agent import get_agent_source
+from .session import registry
 
 
 def list_devices() -> list[dict]:
@@ -193,14 +193,16 @@ def is_connected() -> dict:
     if fs is None:
         return {"connected": False, "reason": "no_session"}
 
+    if not fs.is_alive():
+        return {"connected": False, "reason": "session_detached"}
+
     try:
-        pid = fs.session._impl.pid
         modules = fs.api.memory_list_modules()
         module_count = len(modules) if modules else 0
         return {
             "connected": True,
             "session_id": fs.id,
-            "pid": pid,
+            "pid": fs.pid,
             "device": fs.device.name,
             "module_count": module_count,
         }

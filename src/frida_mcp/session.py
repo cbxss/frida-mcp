@@ -1,13 +1,14 @@
 """Session management for Frida connections."""
 
 import time as time_module
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Any, Optional
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from typing import Any
 
 import frida
-import uuid
 
 DEFAULT_API_TIMEOUT = 5
 
@@ -72,11 +73,7 @@ class FridaSession:
 
     def is_alive(self) -> bool:
         """Check if session is still connected."""
-        try:
-            self.session._impl.pid
-            return True
-        except Exception:
-            return False
+        return not self.session.is_detached
 
     def detach(self):
         """Clean up session resources."""
@@ -97,7 +94,7 @@ class SessionRegistry:
 
     def __init__(self):
         self._sessions: dict[str, FridaSession] = {}
-        self._active_id: Optional[str] = None
+        self._active_id: str | None = None
         self._lock = RLock()
 
     def create(self, device: frida.core.Device, session: frida.core.Session,
@@ -117,14 +114,14 @@ class SessionRegistry:
             self._active_id = session_id
         return fs
 
-    def get_active(self) -> Optional[FridaSession]:
+    def get_active(self) -> FridaSession | None:
         """Get the currently active session."""
         with self._lock:
             if self._active_id and self._active_id in self._sessions:
                 return self._sessions[self._active_id]
             return None
 
-    def get(self, session_id: str) -> Optional[FridaSession]:
+    def get(self, session_id: str) -> FridaSession | None:
         """Get a specific session by ID."""
         with self._lock:
             return self._sessions.get(session_id)

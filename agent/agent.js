@@ -1,5 +1,8 @@
 import Java from "frida-java-bridge";
 
+// Frida 17 has no global Java; code evaluated by runJava expects one.
+globalThis.Java = Java;
+
 // Signal when Java bridge is loaded (non-blocking)
 if (Java.available) {
     send('[+] Java bridge loaded (Java.available = true)');
@@ -50,7 +53,7 @@ rpc.exports = {
 
     memoryRead(address, size) {
         const addr = ptr(address);
-        const bytes = Memory.readByteArray(addr, size);
+        const bytes = addr.readByteArray(size);
         if (!bytes) return '';
         return Array.from(new Uint8Array(bytes))
             .map(b => b.toString(16).padStart(2, '0'))

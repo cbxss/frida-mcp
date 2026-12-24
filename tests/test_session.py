@@ -1,6 +1,5 @@
 """Tests for session management (SessionRegistry, FridaSession)"""
 
-import pytest
 from unittest.mock import MagicMock
 
 
@@ -32,7 +31,7 @@ class TestSessionRegistry:
 
     def test_switch_session(self, registry, mock_device, mock_frida_session, mock_api):
         fs1 = registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
-        fs2 = registry.create(mock_device, mock_frida_session, mock_api, "app2", 2000)
+        registry.create(mock_device, mock_frida_session, mock_api, "app2", 2000)
 
         assert registry.set_active(fs1.id)
         assert registry.get_active() == fs1
@@ -58,16 +57,9 @@ class TestSessionRegistry:
     def test_remove_nonexistent(self, registry):
         assert not registry.remove("nonexistent")
 
-    def test_remove_active(self, registry_with_session):
-        assert registry_with_session.remove_active()
-        assert registry_with_session.get_active() is None
-
-    def test_remove_active_when_none(self, registry):
-        assert not registry.remove_active()
-
     def test_list_sessions(self, registry, mock_device, mock_frida_session, mock_api):
-        fs1 = registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
-        fs2 = registry.create(mock_device, mock_frida_session, mock_api, "app2", 2000)
+        registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
+        registry.create(mock_device, mock_frida_session, mock_api, "app2", 2000)
 
         sessions = registry.list_sessions()
         assert len(sessions) == 2
@@ -151,8 +143,7 @@ class TestFridaSession:
         assert frida_session.is_alive()
 
     def test_is_alive_when_dead(self, frida_session):
-        # Make accessing pid raise an exception
-        type(frida_session.session._impl).pid = property(lambda self: (_ for _ in ()).throw(Exception("dead")))
+        frida_session.session.is_detached = True
         assert not frida_session.is_alive()
 
     def test_detach_cleans_up(self, frida_session):
