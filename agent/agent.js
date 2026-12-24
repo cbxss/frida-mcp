@@ -3,11 +3,31 @@ import Java from "frida-java-bridge";
 // Frida 17 has no global Java; code evaluated by runJava expects one.
 globalThis.Java = Java;
 
-// Signal when Java bridge is loaded (non-blocking)
-if (Java.available) {
-    send('[+] Java bridge loaded (Java.available = true)');
-} else {
-    send('[!] Java bridge loaded but Java.available = false');
+// Reading Java.available throws when the bridge doesn't support this runtime.
+// Only the Java operations should fail then, not the whole agent.
+function requireJava() {
+    let available;
+    try {
+        available = Java.available;
+    } catch (e) {
+        throw new Error("Java runtime not supported by frida-java-bridge: " + e.message);
+    }
+    if (!available) {
+        throw new Error("Java runtime not available");
+    }
+}
+
+// Describe a hooked argument or return value. Byte arrays are shown as hex.
+function formatValue(value, type) {
+    try {
+        if (value !== null && type.className === '[B') {
+            const hex = Array.from(value).map(b => (b & 0xff).toString(16).padStart(2, '0')).join('');
+            return 'bytes[' + value.length + ']:' + hex.substring(0, 64);
+        }
+        return String(value).substring(0, 100);
+    } catch (e) {
+        return '<error>';
+    }
 }
 
 rpc.exports = {
@@ -62,9 +82,7 @@ rpc.exports = {
 
     // Android/Java hooking
     androidHookingGetClasses() {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const classes = [];
         Java.performNow(() => {
             Java.enumerateLoadedClasses({
@@ -78,28 +96,19 @@ rpc.exports = {
     },
 
     androidHookingGetClassMethods(className) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const methods = [];
         Java.performNow(() => {
-            try {
-                const clazz = Java.use(className);
-                const declaredMethods = clazz.class.getDeclaredMethods();
-                for (let i = 0; i < declaredMethods.length; i++) {
-                    methods.push(declaredMethods[i].getName());
-                }
-            } catch (e) {
-                methods.push("Error: " + e.message);
+            const declaredMethods = Java.use(className).class.getDeclaredMethods();
+            for (let i = 0; i < declaredMethods.length; i++) {
+                methods.push(declaredMethods[i].getName());
             }
         });
         return methods;
     },
 
     androidHookingEnumerate(pattern) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const results = [];
         const lowerPattern = pattern.toLowerCase();
         Java.performNow(() => {
@@ -116,92 +125,59 @@ rpc.exports = {
     },
 
     androidHookingWatch(pattern, dumpArgs, dumpBacktrace, dumpReturn) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const parts = pattern.split('!');
         const className = parts[0];
         const methodName = parts[1] || '*';
 
         Java.performNow(() => {
-            try {
-                const clazz = Java.use(className);
-                const declaredMethods = clazz.class.getDeclaredMethods();
-                const methodNames = methodName === '*'
-                    ? Array.from({ length: declaredMethods.length }, (_, i) => declaredMethods[i].getName())
-                    : [methodName];
+            const clazz = Java.use(className);
+            const declaredMethods = clazz.class.getDeclaredMethods();
+            const methodNames = methodName === '*'
+                ? Array.from({ length: declaredMethods.length }, (_, i) => declaredMethods[i].getName())
+                : [methodName];
 
-                methodNames.forEach(mName => {
-                    const overloads = clazz[mName].overloads;
-                    overloads.forEach(overload => {
-                        overload.implementation = function(...args) {
-                            let msg = '[HOOK] ' + className + '.' + mName + '(';
-                            if (dumpArgs) {
-                                const argStrs = [];
-                                for (let i = 0; i < args.length; i++) {
-                                    try {
-                                        const arg = args[i];
-                                        if (arg && arg.getClass) {
-                                            const cls = arg.getClass().getName();
-                                            if (cls === '[B') {
-                                                const bytes = Java.array('byte', arg);
-                                                const hex = Array.from(bytes).map(b =>
-                                                    (b & 0xff).toString(16).padStart(2, '0')
-                                                ).join('');
-                                                argStrs.push('bytes[' + bytes.length + ']:' + hex.substring(0, 64));
-                                            } else {
-                                                argStrs.push(String(arg).substring(0, 100));
-                                            }
-                                        } else {
-                                            argStrs.push(String(arg).substring(0, 100));
-                                        }
-                                    } catch (e) {
-                                        argStrs.push('<error>');
-                                    }
-                                }
-                                msg += argStrs.join(', ');
-                            }
-                            msg += ')';
+            methodNames.forEach(mName => {
+                if (clazz[mName] === undefined) {
+                    throw new Error('Method not found: ' + className + '.' + mName);
+                }
+                const overloads = clazz[mName].overloads;
+                overloads.forEach(overload => {
+                    overload.implementation = function(...args) {
+                        let msg = '[HOOK] ' + className + '.' + mName + '(';
+                        if (dumpArgs) {
+                            msg += args.map((arg, i) => formatValue(arg, overload.argumentTypes[i])).join(', ');
+                        }
+                        msg += ')';
 
-                            if (dumpBacktrace) {
-                                msg += '\n' + Java.use('android.util.Log')
-                                    .getStackTraceString(Java.use('java.lang.Exception').$new());
-                            }
+                        if (dumpBacktrace) {
+                            msg += '\n' + Java.use('android.util.Log')
+                                .getStackTraceString(Java.use('java.lang.Exception').$new());
+                        }
 
-                            const result = this[mName].apply(this, args);
+                        let result;
+                        try {
+                            result = this[mName].apply(this, args);
+                        } catch (e) {
+                            send(msg + ' => threw ' + e.message);
+                            throw e;
+                        }
 
-                            if (dumpReturn && result !== undefined) {
-                                try {
-                                    if (result && result.getClass && result.getClass().getName() === '[B') {
-                                        const bytes = Java.array('byte', result);
-                                        const hex = Array.from(bytes).map(b =>
-                                            (b & 0xff).toString(16).padStart(2, '0')
-                                        ).join('');
-                                        msg += ' => bytes[' + bytes.length + ']:' + hex.substring(0, 64);
-                                    } else {
-                                        msg += ' => ' + String(result).substring(0, 100);
-                                    }
-                                } catch (e) {
-                                    msg += ' => <error>';
-                                }
-                            }
+                        if (dumpReturn && result !== undefined) {
+                            msg += ' => ' + formatValue(result, overload.returnType);
+                        }
 
-                            send(msg);
-                            return result;
-                        };
-                    });
+                        send(msg);
+                        return result;
+                    };
                 });
-                send('[+] Hooked: ' + pattern);
-            } catch (e) {
-                send('[-] Hook failed: ' + e.message);
-            }
+            });
+            send('[+] Hooked: ' + pattern);
         });
     },
 
     androidSslpinningDisable() {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         Java.performNow(() => {
             const TrustManager = Java.registerClass({
                 name: 'com.mcp.TrustManager',
@@ -229,23 +205,28 @@ rpc.exports = {
     },
 
     androidHookingGetCurrentActivity() {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         let activity = '';
         Java.performNow(() => {
-            const ActivityThread = Java.use('android.app.ActivityThread');
-            const currentApp = ActivityThread.currentApplication();
-            activity = currentApp.getClass().getName();
+            const thread = Java.use('android.app.ActivityThread').currentActivityThread();
+            const Record = Java.use('android.app.ActivityThread$ActivityClientRecord');
+            const records = thread.mActivities.value.values().toArray();
+            for (let i = 0; i < records.length; i++) {
+                const record = Java.cast(records[i], Record);
+                if (!record.paused.value && record.activity.value !== null) {
+                    activity = record.activity.value.getClass().getName();
+                }
+            }
         });
+        if (!activity) {
+            throw new Error("No activity of this app is in the foreground");
+        }
         return activity;
     },
 
     // File operations
     fileLs(path) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available for file operations");
-        }
+        requireJava();
         const results = [];
         Java.performNow(() => {
             const File = Java.use('java.io.File');
@@ -256,7 +237,7 @@ rpc.exports = {
                     results.push({
                         name: files[i].getName(),
                         isDir: files[i].isDirectory(),
-                        size: files[i].length(),
+                        size: Number(files[i].length().toString()),  // long arrives as Int64
                         path: files[i].getAbsolutePath()
                     });
                 }
@@ -266,9 +247,7 @@ rpc.exports = {
     },
 
     fileRead(path) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         let content = '';
         Java.performNow(() => {
             const FileInputStream = Java.use('java.io.FileInputStream');
@@ -289,31 +268,13 @@ rpc.exports = {
     },
 
     fileDownload(path) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
-        let bytes = [];
-        Java.performNow(() => {
-            const File = Java.use('java.io.File');
-            const FileInputStream = Java.use('java.io.FileInputStream');
-
-            const file = File.$new(path);
-            const size = file.length();
-            const fis = FileInputStream.$new(file);
-            const buffer = Java.array('byte', new Array(size).fill(0));
-            fis.read(buffer);
-            fis.close();
-            bytes = Array.from(buffer);
-        });
-        return bytes;
+        return File.readAllBytes(path);
     },
 
     // Run arbitrary code within Java.performNow context
     // Code should set `result` variable to return a value
     runJava(code) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         let result = null;
         let error = null;
         Java.performNow(() => {
@@ -333,34 +294,28 @@ rpc.exports = {
 
     // Dump all methods, fields, and constructors of a Java class
     dumpClass(className) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const result = { methods: [], fields: [], constructors: [] };
         Java.performNow(() => {
-            try {
-                const clazz = Java.use(className);
-                const jClass = clazz.class;
+            const clazz = Java.use(className);
+            const jClass = clazz.class;
 
-                // Methods
-                const methods = jClass.getDeclaredMethods();
-                for (let i = 0; i < methods.length; i++) {
-                    result.methods.push(methods[i].toString());
-                }
+            // Methods
+            const methods = jClass.getDeclaredMethods();
+            for (let i = 0; i < methods.length; i++) {
+                result.methods.push(methods[i].toString());
+            }
 
-                // Fields
-                const fields = jClass.getDeclaredFields();
-                for (let i = 0; i < fields.length; i++) {
-                    result.fields.push(fields[i].toString());
-                }
+            // Fields
+            const fields = jClass.getDeclaredFields();
+            for (let i = 0; i < fields.length; i++) {
+                result.fields.push(fields[i].toString());
+            }
 
-                // Constructors
-                const ctors = jClass.getDeclaredConstructors();
-                for (let i = 0; i < ctors.length; i++) {
-                    result.constructors.push(ctors[i].toString());
-                }
-            } catch (e) {
-                result.error = e.message;
+            // Constructors
+            const ctors = jClass.getDeclaredConstructors();
+            for (let i = 0; i < ctors.length; i++) {
+                result.constructors.push(ctors[i].toString());
             }
         });
         return result;
@@ -368,40 +323,32 @@ rpc.exports = {
 
     // Search Java heap for instances of a class
     heapSearch(className, maxResults) {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const results = [];
         const limit = maxResults || 10;
         Java.performNow(() => {
-            try {
-                Java.choose(className, {
-                    onMatch(instance) {
-                        if (results.length < limit) {
-                            const info = { handle: instance.$h || instance.toString() };
-                            try {
-                                info.toString = instance.toString();
-                            } catch (e) {}
-                            try {
-                                info.class = instance.getClass().getName();
-                            } catch (e) {}
-                            results.push(info);
-                        }
-                    },
-                    onComplete() {}
-                });
-            } catch (e) {
-                results.push({ error: e.message });
-            }
+            Java.choose(className, {
+                onMatch(instance) {
+                    if (results.length < limit) {
+                        const info = { handle: instance.$h || instance.toString() };
+                        try {
+                            info.toString = instance.toString();
+                        } catch (e) {}
+                        try {
+                            info.class = instance.getClass().getName();
+                        } catch (e) {}
+                        results.push(info);
+                    }
+                },
+                onComplete() {}
+            });
         });
         return { instances: results };
     },
 
     // List Android Keystore entries
     keystoreList() {
-        if (!Java.available) {
-            throw new Error("Java runtime not available");
-        }
+        requireJava();
         const entries = [];
         let error = null;
         Java.performNow(() => {

@@ -78,7 +78,7 @@ claude mcp add frida-mcp -- frida-mcp
 | `android_list_methods` | List methods of a Java class |
 | `android_hook_method` | Hook a Java method to monitor calls |
 | `android_search_classes` | Search for classes matching a pattern |
-| `android_ssl_pinning_disable` | Disable SSL certificate pinning |
+| `android_ssl_pinning_disable` | Make new `SSLContext`s trust any certificate. Doesn't cover OkHttp's `CertificatePinner`, the default `SSLContext` or native TLS |
 | `android_get_current_activity` | Get the current foreground activity |
 | `dump_class` | Dump all methods, fields, and constructors of a class |
 | `heap_search` | Search Java heap for live instances of a class |
@@ -117,7 +117,7 @@ uv run ruff check
 uv run pytest
 ```
 
-`tests/test_live.py` attaches Frida to a local process. It runs on Linux once the agent is built, and needs root or `kernel.yama.ptrace_scope=0`.
+`tests/test_live.py` attaches Frida to a local process. It runs on Linux once the agent is built, and needs root or `kernel.yama.ptrace_scope=0`. `tests/test_java.py` also needs `JAVA_HOME` to point to a JDK 11 or 17, and runs the Java tools against a desktop JVM. Nothing here tests a real Android device.
 
 ## Usage Example
 

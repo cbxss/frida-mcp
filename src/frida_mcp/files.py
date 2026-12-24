@@ -20,5 +20,5 @@ def file_download(remote_path: str, local_path: str, session_id: str | None = No
     api = get_api(session_id)
     data = with_timeout(lambda: api.file_download(remote_path), timeout=30)
     with open(local_path, 'wb') as f:
-        f.write(bytes(data))
+        f.write(data)
     return {"status": "downloaded", "path": local_path, "size": len(data)}

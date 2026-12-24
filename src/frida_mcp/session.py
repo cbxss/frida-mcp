@@ -2,10 +2,10 @@
 
 import time as time_module
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
-from threading import RLock
+from threading import RLock, Thread
 from typing import Any
 
 import frida
@@ -14,13 +14,34 @@ DEFAULT_API_TIMEOUT = 5
 
 
 def with_timeout(func, timeout=DEFAULT_API_TIMEOUT):
-    """Run a function with a timeout. Raises TimeoutError if exceeded."""
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(func)
+    """Run a function with a timeout. Raises TimeoutError if exceeded.
+
+    A call that is stuck can't be cancelled. It is left on a daemon thread, so it
+    blocks neither the caller nor the exit of the server.
+    """
+    future = Future()
+
+    def run():
         try:
-            return future.result(timeout=timeout)
-        except FuturesTimeoutError:
-            raise TimeoutError(f"Operation timed out after {timeout}s")
+            future.set_result(func())
+        except Exception as e:
+            future.set_exception(e)
+
+    Thread(target=run, daemon=True).start()
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeoutError:
+        if future.done():
+            raise
+        raise TimeoutError(f"Operation timed out after {timeout}s") from None
+
+
+def unload_script(script: Any) -> None:
+    """Unload a script, ignoring errors and giving up if the process doesn't respond."""
+    try:
+        with_timeout(script.unload)
+    except Exception:
+        pass
 
 
 @dataclass
@@ -78,13 +99,10 @@ class FridaSession:
     def detach(self):
         """Clean up session resources."""
         for hook in self.persistent_scripts:
-            try:
-                hook["script"].unload()
-            except Exception:
-                pass
+            unload_script(hook["script"])
         self.persistent_scripts = []
         try:
-            self.session.detach()
+            with_timeout(self.session.detach)
         except Exception:
             pass
 

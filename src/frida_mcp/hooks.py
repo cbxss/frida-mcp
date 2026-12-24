@@ -6,7 +6,7 @@ import time as time_module
 from threading import Event, Lock
 
 from .agent import get_java_bridge_source
-from .session import FridaSession, get_session
+from .session import FridaSession, get_session, unload_script
 
 
 def create_script(fs: FridaSession, js_code: str):
@@ -42,10 +42,7 @@ def run_script_sync(js_code: str, timeout_ms: int = 5000, session_id: str | None
 
     completed = done_event.wait(timeout=timeout_ms / 1000.0)
 
-    try:
-        script.unload()
-    except Exception:
-        pass
+    unload_script(script)
 
     if not completed:
         raise TimeoutError(f"Script execution timed out after {timeout_ms}ms")
@@ -83,7 +80,7 @@ def run_script(js_code: str, timeout_ms: int = 2000, session_id: str | None = No
     first_event = message_event.wait(timeout=timeout_sec) or error_event.is_set()
 
     if error_event.is_set():
-        script.unload()
+        unload_script(script)
         return result
 
     if first_event:
@@ -95,7 +92,7 @@ def run_script(js_code: str, timeout_ms: int = 2000, session_id: str | None = No
             if error_event.is_set():
                 break
 
-    script.unload()
+    unload_script(script)
     return result
 
 
@@ -149,10 +146,7 @@ def uninstall_hooks(session_id: str | None = None) -> dict:
 
     count = len(fs.persistent_scripts)
     for hook in fs.persistent_scripts:
-        try:
-            hook["script"].unload()
-        except Exception:
-            pass
+        unload_script(hook["script"])
 
     fs.persistent_scripts = []
     return {"uninstalled": count, "session_id": fs.id}

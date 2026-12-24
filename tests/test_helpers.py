@@ -17,14 +17,15 @@ class TestWithTimeout:
         result = with_timeout(lambda: "hello", timeout=1)
         assert result == "hello"
 
-    @pytest.mark.skip(reason="ThreadPoolExecutor doesn't cancel threads, test hangs")
     def test_timeout_raises(self):
         def slow_func():
             time.sleep(10)
             return "done"
 
+        start = time.monotonic()
         with pytest.raises(TimeoutError, match="timed out"):
             with_timeout(slow_func, timeout=0.05)
+        assert time.monotonic() - start < 5
 
     def test_passes_through_exceptions(self):
         def bad_func():

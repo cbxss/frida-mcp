@@ -252,7 +252,11 @@ def android_search_classes(
     return android.android_search_classes(pattern, session_id)
 
 
-@tool("Disable SSL certificate pinning to allow traffic interception", DESTRUCTIVE)
+@tool(
+    "Make new SSLContexts trust any certificate, to allow traffic interception. Call it early, before the app opens "
+    "connections. Doesn't cover OkHttp's CertificatePinner, the default SSLContext or native TLS.",
+    DESTRUCTIVE,
+)
 def android_ssl_pinning_disable(session_id: SessionId = None) -> dict[str, Any]:
     return android.android_ssl_pinning_disable(session_id)
 
