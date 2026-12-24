@@ -1,9 +1,10 @@
 """Shared test fixtures"""
 
-import pytest
 from unittest.mock import MagicMock
 
-from objection_mcp.server import SessionRegistry, FridaSession
+import pytest
+
+from frida_mcp.session import FridaSession, SessionRegistry
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def mock_device():
 def mock_frida_session():
     """Mock Frida session"""
     session = MagicMock()
-    session._impl.pid = 1234
+    session.is_detached = False
     return session
 
 

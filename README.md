@@ -2,10 +2,13 @@
 
 MCP server for Frida-based mobile security testing. Exposes Frida functionality as MCP tools for AI-assisted security research.
 
+Implements the MCP 2026-07-28 specification over stdio, and still accepts clients that use the older handshake versions (2024-11-05 to 2025-11-25).
+
 ## Requirements
 
 - Python 3.11+
-- Frida server running on target device
+- Node.js, to build the Frida agent
+- Frida server 17.x running on the target device, ideally the same version as the installed `frida` package
 - ADB access for Android devices
 - Rooted device (for most operations)
 
@@ -24,6 +27,8 @@ npm install
 npm run build
 ```
 
+This writes `_agent.js` and `_java_bridge.js`. Set `FRIDA_MCP_AGENT_PATH` and `FRIDA_MCP_JAVA_BRIDGE_PATH` if you keep them elsewhere.
+
 ## Add to Claude Code
 
 ```bash
@@ -40,7 +45,7 @@ claude mcp add frida-mcp -- frida-mcp
 | `list_processes` | List running processes on a device |
 | `list_apps` | List installed applications on a device |
 | `connect` | Attach to app by bundle ID, name, or PID. Supports `spawn=true` for fresh launch. |
-| `disconnect` | Disconnect from the current session |
+| `disconnect` | Disconnect a session (default: the active one) |
 | `is_connected` | Check if Frida session is still alive and healthy |
 | `list_sessions` | List all active Frida sessions (multi-device support) |
 | `switch_session` | Switch to a different active session by ID |
@@ -73,7 +78,7 @@ claude mcp add frida-mcp -- frida-mcp
 | `android_list_methods` | List methods of a Java class |
 | `android_hook_method` | Hook a Java method to monitor calls |
 | `android_search_classes` | Search for classes matching a pattern |
-| `android_ssl_pinning_disable` | Disable SSL certificate pinning |
+| `android_ssl_pinning_disable` | Make new `SSLContext`s trust any certificate. Doesn't cover OkHttp's `CertificatePinner`, the default `SSLContext` or native TLS |
 | `android_get_current_activity` | Get the current foreground activity |
 | `dump_class` | Dump all methods, fields, and constructors of a class |
 | `heap_search` | Search Java heap for live instances of a class |
@@ -104,6 +109,16 @@ claude mcp add frida-mcp -- frida-mcp
 | `run_script` | Execute custom Frida JavaScript code |
 | `run_java` | Run JavaScript within Java.performNow context |
 
+## Development
+
+```bash
+uv sync
+uv run ruff check
+uv run pytest
+```
+
+`tests/test_live.py` attaches Frida to a local process. It runs on Linux once the agent is built, and needs root or `kernel.yama.ptrace_scope=0`. `tests/test_java.py` also needs `JAVA_HOME` to point to a JDK 11 or 17, and runs the Java tools against a desktop JVM. Nothing here tests a real Android device.
+
 ## Usage Example
 
 ```
@@ -118,4 +133,7 @@ claude mcp add frida-mcp -- frida-mcp
 
 - SELinux is automatically set to permissive mode when connecting (required for Frida injection on many devices)
 - The `spawn=true` option uses ADB-based launch which is more reliable than Frida's native spawn
-- Multi-session support allows attaching to multiple apps/devices simultaneously
+- Several apps or devices can be attached at once. `connect` returns a `session_id`, and every tool that works on a session accepts one. Without it, the tool uses the active session: the last one connected or chosen with `switch_session`
+- Connecting to a process that already has a session replaces that session and removes its hooks
+- Frida 17 no longer provides a global `Java`. `run_script` and `install_hook` add it when the script mentions `Java`
+- Scripts for Frida 16 that use removed calls such as `Memory.readByteArray(ptr, n)` or `Module.findExportByName(lib, name)` need the [Frida 17 replacements](https://frida.re/news/2025/05/17/frida-17-0-0-released/)

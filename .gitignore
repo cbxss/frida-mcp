@@ -23,3 +23,4 @@ node_modules/
 
 # Compiled agent (rebuild with npm run build)
 agent/_agent.js
+agent/_java_bridge.js

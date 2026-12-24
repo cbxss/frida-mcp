@@ -1,7 +1,12 @@
 """Tests for MCP tool definitions and schema validation"""
 
+import asyncio
+
 import pytest
-from objection_mcp.server import TOOLS
+
+from frida_mcp.tools import mcp
+
+TOOLS = asyncio.run(mcp.list_tools())
 
 
 class TestToolDefinitions:
@@ -12,7 +17,7 @@ class TestToolDefinitions:
 
     def test_all_tools_have_name(self):
         for tool in TOOLS:
-            assert tool.name, f"Tool missing name"
+            assert tool.name, "Tool missing name"
             assert isinstance(tool.name, str)
             assert len(tool.name) > 0
 
@@ -23,27 +28,22 @@ class TestToolDefinitions:
 
     def test_all_tools_have_input_schema(self):
         for tool in TOOLS:
-            assert tool.inputSchema, f"Tool {tool.name} missing inputSchema"
+            assert tool.input_schema, f"Tool {tool.name} missing input_schema"
 
     def test_schema_is_object_type(self):
         for tool in TOOLS:
-            assert tool.inputSchema.get("type") == "object", \
+            assert tool.input_schema.get("type") == "object", \
                 f"Tool {tool.name} schema type must be 'object'"
 
     def test_schema_has_properties(self):
         for tool in TOOLS:
-            assert "properties" in tool.inputSchema, \
+            assert "properties" in tool.input_schema, \
                 f"Tool {tool.name} missing 'properties' in schema"
-
-    def test_schema_has_required(self):
-        for tool in TOOLS:
-            assert "required" in tool.inputSchema, \
-                f"Tool {tool.name} missing 'required' in schema"
 
     def test_required_fields_in_properties(self):
         for tool in TOOLS:
-            required = tool.inputSchema.get("required", [])
-            properties = tool.inputSchema.get("properties", {})
+            required = tool.input_schema.get("required", [])
+            properties = tool.input_schema.get("properties", {})
             for field in required:
                 assert field in properties, \
                     f"Tool {tool.name}: required field '{field}' not in properties"
@@ -51,10 +51,21 @@ class TestToolDefinitions:
     def test_property_types_valid(self):
         valid_types = {"string", "integer", "boolean", "number", "array", "object"}
         for tool in TOOLS:
-            for prop_name, prop_def in tool.inputSchema.get("properties", {}).items():
+            for prop_name, prop_def in tool.input_schema.get("properties", {}).items():
                 if "type" in prop_def:
                     assert prop_def["type"] in valid_types, \
                         f"Tool {tool.name}.{prop_name} has invalid type: {prop_def['type']}"
+
+    def test_all_parameters_described(self):
+        for tool in TOOLS:
+            for name, prop in tool.input_schema["properties"].items():
+                assert prop.get("description"), f"Tool {tool.name}.{name} missing description"
+
+    def test_all_tools_have_annotations_and_output_schema(self):
+        for tool in TOOLS:
+            assert tool.annotations is not None, tool.name
+            assert tool.annotations.read_only_hint is not None, tool.name
+            assert tool.output_schema or tool.name == "run_java", tool.name
 
     def test_no_duplicate_names(self):
         names = [tool.name for tool in TOOLS]

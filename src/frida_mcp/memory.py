@@ -2,35 +2,35 @@
 
 import json
 
-from .session import get_api, with_timeout
 from .hooks import run_script_sync
+from .session import get_api, with_timeout
 
 
-def memory_list_modules() -> list[dict]:
+def memory_list_modules(session_id: str | None = None) -> list[dict]:
     """List loaded modules in the process."""
-    api = get_api()
+    api = get_api(session_id)
     return with_timeout(lambda: api.memory_list_modules())
 
 
-def memory_list_exports(module_name: str) -> list[dict]:
+def memory_list_exports(module_name: str, session_id: str | None = None) -> list[dict]:
     """List exports from a module."""
-    api = get_api()
+    api = get_api(session_id)
     return with_timeout(lambda: api.memory_list_exports(module_name))
 
 
-def memory_search(pattern: str, is_string: bool = False) -> list[dict]:
+def memory_search(pattern: str, is_string: bool = False, session_id: str | None = None) -> list[dict]:
     """Search memory for a pattern (hex bytes or string)."""
-    api = get_api()
+    api = get_api(session_id)
     return with_timeout(lambda: api.memory_search(pattern, is_string), timeout=10)
 
 
-def memory_read(address: str, size: int) -> str:
+def memory_read(address: str, size: int, session_id: str | None = None) -> str:
     """Read memory at address, return as hex string."""
-    api = get_api()
+    api = get_api(session_id)
     return with_timeout(lambda: api.memory_read(address, size))
 
 
-def memory_write(address: str, hex_bytes: str) -> dict:
+def memory_write(address: str, hex_bytes: str, session_id: str | None = None) -> dict:
     """Write bytes to memory address."""
     js_code = '''
         var addr = ptr(''' + json.dumps(address) + ''');
@@ -41,16 +41,16 @@ def memory_write(address: str, hex_bytes: str) -> dict:
         }
         try {
             Memory.protect(addr, arr.length, 'rwx');
-            Memory.writeByteArray(addr, arr);
+            addr.writeByteArray(arr);
             send({success: true, address: addr.toString(), bytes_written: arr.length});
         } catch(e) {
             send({success: false, error: e.message});
         }
     '''
-    return run_script_sync(js_code)
+    return run_script_sync(js_code, session_id=session_id)
 
 
-def get_module_base(name: str) -> dict:
+def get_module_base(name: str, session_id: str | None = None) -> dict:
     """Get base address of a module by name (partial match supported)."""
     js_code = '''
         var result = null;
@@ -62,4 +62,4 @@ def get_module_base(name: str) -> dict:
         });
         send(result);
     '''
-    return {"module": run_script_sync(js_code)}
+    return {"module": run_script_sync(js_code, session_id=session_id)}

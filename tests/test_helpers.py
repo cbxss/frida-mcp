@@ -1,40 +1,38 @@
 """Tests for helper functions"""
 
-import pytest
-from unittest.mock import patch, MagicMock
 import time
+from unittest.mock import MagicMock, patch
 
-from objection_mcp.server import (
-    _with_timeout,
-    is_connected,
-    get_api,
-    get_session,
-    _registry,
-)
+import pytest
+
+from frida_mcp.device import is_connected
+from frida_mcp.session import get_api, get_session, with_timeout
+from frida_mcp.session import registry as _registry
 
 
 class TestWithTimeout:
-    """Tests for _with_timeout helper"""
+    """Tests for with_timeout helper"""
 
     def test_returns_result(self):
-        result = _with_timeout(lambda: "hello", timeout=1)
+        result = with_timeout(lambda: "hello", timeout=1)
         assert result == "hello"
 
-    @pytest.mark.skip(reason="ThreadPoolExecutor doesn't cancel threads, test hangs")
     def test_timeout_raises(self):
         def slow_func():
             time.sleep(10)
             return "done"
 
+        start = time.monotonic()
         with pytest.raises(TimeoutError, match="timed out"):
-            _with_timeout(slow_func, timeout=0.05)
+            with_timeout(slow_func, timeout=0.05)
+        assert time.monotonic() - start < 5
 
     def test_passes_through_exceptions(self):
         def bad_func():
             raise ValueError("test error")
 
         with pytest.raises(ValueError, match="test error"):
-            _with_timeout(bad_func, timeout=1)
+            with_timeout(bad_func, timeout=1)
 
 
 class TestIsConnected:
@@ -52,7 +50,7 @@ class TestIsConnected:
         mock_device = MagicMock()
         mock_device.name = "Test Device"
         mock_session = MagicMock()
-        mock_session._impl.pid = 1234
+        mock_session.is_detached = False
         mock_api = MagicMock()
         mock_api.memory_list_modules.return_value = [{"name": "libc.so"}]
 
@@ -68,7 +66,7 @@ class TestIsConnected:
         mock_device = MagicMock()
         mock_device.name = "Test Device"
         mock_session = MagicMock()
-        mock_session._impl.pid = property(lambda s: (_ for _ in ()).throw(Exception("dead")))
+        mock_session.is_detached = True
         mock_api = MagicMock()
         mock_api.memory_list_modules.side_effect = Exception("session dead")
 
@@ -96,7 +94,7 @@ class TestGetApi:
         mock_device = MagicMock()
         mock_device.name = "Device"
         mock_session = MagicMock()
-        mock_session._impl.pid = 1234
+        mock_session.is_detached = False
         mock_api = MagicMock()
 
         _registry.create(mock_device, mock_session, mock_api, "app", 1234)
@@ -117,11 +115,32 @@ class TestGetSession:
         with pytest.raises(RuntimeError, match="Not connected"):
             get_session()
 
+    def _create(self, target, detached=False):
+        session = MagicMock(is_detached=detached)
+        return _registry.create(MagicMock(), session, MagicMock(), target, 1)
+
+    def test_selects_by_id(self):
+        first, second = self._create("one"), self._create("two")
+        assert get_session() == second
+        assert get_session(first.id) == first
+        assert get_api(first.id) == first.api
+
+    def test_unknown_id_raises(self):
+        self._create("one")
+        with pytest.raises(RuntimeError, match="Session nope not found"):
+            get_session("nope")
+
+    def test_dead_session_error_names_the_new_active_one(self):
+        first = self._create("one")
+        self._create("two", detached=True)
+        with pytest.raises(RuntimeError, match=rf"two.*disconnected.*now {first.id} \(one\)"):
+            get_session()
+
     def test_returns_session_when_connected(self):
         mock_device = MagicMock()
         mock_device.name = "Device"
         mock_session = MagicMock()
-        mock_session._impl.pid = 1234
+        mock_session.is_detached = False
         mock_api = MagicMock()
 
         fs = _registry.create(mock_device, mock_session, mock_api, "app", 1234)
@@ -136,11 +155,11 @@ class TestAdbHelpers:
     """Tests for ADB helper functions"""
 
     def test_adb_shell_constructs_command(self):
-        with patch("objection_mcp.server.subprocess.run") as mock_run:
+        with patch("frida_mcp.adb.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="output\n", returncode=0)
 
-            from objection_mcp.server import _adb_shell
-            result = _adb_shell(["pm", "list", "packages"])
+            from frida_mcp.adb import adb_shell
+            result = adb_shell(["pm", "list", "packages"])
 
             mock_run.assert_called_once()
             args = mock_run.call_args[0][0]
@@ -148,58 +167,58 @@ class TestAdbHelpers:
             assert result == "output"
 
     def test_adb_shell_with_device_id(self):
-        with patch("objection_mcp.server.subprocess.run") as mock_run:
+        with patch("frida_mcp.adb.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(stdout="output\n", returncode=0)
 
-            from objection_mcp.server import _adb_shell
-            _adb_shell(["ls"], device_id="abc123")
+            from frida_mcp.adb import adb_shell
+            adb_shell(["ls"], device_id="abc123")
 
             args = mock_run.call_args[0][0]
             assert args == ["adb", "-s", "abc123", "shell", "ls"]
 
     def test_get_pid_returns_pid(self):
-        with patch("objection_mcp.server._adb_shell") as mock:
+        with patch("frida_mcp.adb.adb_shell") as mock:
             mock.return_value = "12345"
 
-            from objection_mcp.server import get_pid
+            from frida_mcp.adb import get_pid
             result = get_pid("com.test.app")
 
             assert result["package"] == "com.test.app"
             assert result["pid"] == 12345
 
     def test_get_pid_returns_none_when_not_running(self):
-        with patch("objection_mcp.server._adb_shell") as mock:
+        with patch("frida_mcp.adb.adb_shell") as mock:
             mock.return_value = ""
 
-            from objection_mcp.server import get_pid
+            from frida_mcp.adb import get_pid
             result = get_pid("com.test.app")
 
             assert result["pid"] is None
 
     def test_stop_app_calls_force_stop(self):
-        with patch("objection_mcp.server._adb_shell") as mock:
+        with patch("frida_mcp.adb.adb_shell") as mock:
             mock.return_value = ""
 
-            from objection_mcp.server import stop_app
+            from frida_mcp.adb import stop_app
             result = stop_app("com.test.app")
 
             mock.assert_called_with(["am", "force-stop", "com.test.app"], None)
             assert result["stopped"] is True
 
     def test_ensure_selinux_permissive_already_set(self):
-        with patch("objection_mcp.server._adb_shell") as mock:
+        with patch("frida_mcp.adb.adb_shell") as mock:
             mock.return_value = "Permissive"
 
-            from objection_mcp.server import _ensure_selinux_permissive
-            result = _ensure_selinux_permissive()
+            from frida_mcp.adb import ensure_selinux_permissive
+            result = ensure_selinux_permissive()
 
             assert result == "already_permissive"
 
     def test_ensure_selinux_permissive_sets_it(self):
-        with patch("objection_mcp.server._adb_shell") as mock:
+        with patch("frida_mcp.adb.adb_shell") as mock:
             mock.side_effect = ["Enforcing", "", "Permissive"]
 
-            from objection_mcp.server import _ensure_selinux_permissive
-            result = _ensure_selinux_permissive()
+            from frida_mcp.adb import ensure_selinux_permissive
+            result = ensure_selinux_permissive()
 
             assert result == "set_to_permissive"

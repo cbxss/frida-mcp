@@ -1,15 +1,19 @@
 {
   "name": "frida-mcp-agent",
   "version": "1.0.0",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "build": "frida-compile -S -c agent.js -o _agent.js",
-    "watch": "frida-compile -S -c agent.js -o _agent.js -w"
+    "build": "npm run build:agent && npm run build:java-bridge",
+    "build:agent": "frida-compile -S -c agent.js -o _agent.js",
+    "build:java-bridge": "frida-compile -S -c -B iife java-bridge.js -o _java_bridge.js",
+    "watch": "npm run build:agent -- -w"
   },
   "devDependencies": {
-    "@types/frida-gum": "^18.0.0",
-    "frida-compile": "^16.0.0"
+    "@types/frida-gum": "^19.15.0",
+    "frida-compile": "^19.1.0"
   },
   "dependencies": {
-    "frida-java-bridge": "^6.0.0"
+    "frida-java-bridge": "^7.1.0"
   }
 }

@@ -1,60 +1,51 @@
-"""Tests for agent loading and caching"""
+"""Tests for loading the compiled agent and the Java bridge"""
+
+from unittest.mock import MagicMock
 
 import pytest
-import objection_mcp.server as server
-from objection_mcp.server import _get_agent_source
+
+from frida_mcp import agent, hooks
 
 
-class TestAgentLoading:
-    """Agent source loading tests"""
+@pytest.fixture(autouse=True)
+def clear_cache():
+    agent.get_agent_source.cache_clear()
+    agent.get_java_bridge_source.cache_clear()
+    yield
+    agent.get_agent_source.cache_clear()
+    agent.get_java_bridge_source.cache_clear()
 
-    def setup_method(self):
-        """Clear cache before each test"""
-        server._agent_source_cache = None
 
-    def test_agent_loads(self):
-        source = _get_agent_source()
-        assert len(source) > 0
+@pytest.fixture
+def compiled(tmp_path, monkeypatch):
+    """Stand-in compiled scripts, so these tests need no npm build"""
+    (tmp_path / "agent.js").write_text("AGENT")
+    (tmp_path / "bridge.js").write_text("BRIDGE")
+    monkeypatch.setenv("FRIDA_MCP_AGENT_PATH", str(tmp_path / "agent.js"))
+    monkeypatch.setenv("FRIDA_MCP_JAVA_BRIDGE_PATH", str(tmp_path / "bridge.js"))
 
-    def test_agent_has_rpc_exports(self):
-        source = _get_agent_source()
-        # Either raw source with rpc.exports or ESM bundle with 📦 header
-        assert "rpc.exports" in source or "📦" in source
 
-    def test_agent_has_expected_functions(self):
-        source = _get_agent_source()
-        expected_exports = [
-            "memoryListModules",
-            "memoryRead",
-            "androidHookingGetClasses",
-            "androidSslpinningDisable",
-        ]
-        for export in expected_exports:
-            assert export in source, f"Missing export: {export}"
+def test_env_vars_override_paths(compiled):
+    assert agent.get_agent_source() == "AGENT"
+    assert agent.get_java_bridge_source() == "BRIDGE"
 
-    def test_agent_cached_after_first_load(self):
-        assert server._agent_source_cache is None
 
-        source1 = _get_agent_source()
-        assert server._agent_source_cache is not None
+def test_missing_agent_says_how_to_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "_SEARCH_DIRS", [tmp_path])
+    monkeypatch.delenv("FRIDA_MCP_AGENT_PATH", raising=False)
+    with pytest.raises(FileNotFoundError, match="npm run build"):
+        agent.get_agent_source()
 
-        source2 = _get_agent_source()
-        assert source1 is source2  # Same object reference
 
-    def test_agent_not_found_raises(self, tmp_path, monkeypatch):
-        """When agent file doesn't exist, should raise FileNotFoundError"""
-        # Patch the function to look in a nonexistent path
-        def mock_get_agent():
-            import os
-            server._agent_source_cache = None
-            possible_paths = [str(tmp_path / "nonexistent.js")]
-            for p in possible_paths:
-                if os.path.exists(p):
-                    with open(p, 'r') as f:
-                        return f.read()
-            raise FileNotFoundError(
-                "Compiled agent not found. Run 'npm run build' in the agent/ directory."
-            )
-
-        with pytest.raises(FileNotFoundError, match="npm run build"):
-            mock_get_agent()
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("Java.perform(f)", "BRIDGE\nJava.perform(f)"),
+        ("send(1)", "send(1)"),
+        ("📦\n1 /a.js\n✄\nJava", "📦\n1 /a.js\n✄\nJava"),
+    ],
+)
+def test_bridge_added_only_when_needed(compiled, code, expected):
+    fs = MagicMock()
+    hooks.create_script(fs, code)
+    fs.session.create_script.assert_called_once_with(expected)

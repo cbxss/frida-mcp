@@ -5,9 +5,9 @@ import time as time_module
 
 import frida
 
-from .session import registry
 from .adb import adb_shell, ensure_selinux_permissive, wait_for_pid
 from .agent import get_agent_source
+from .session import registry
 
 
 def list_devices() -> list[dict]:
@@ -55,82 +55,83 @@ def list_apps(device_id: str | None = None) -> list[dict]:
     return apps
 
 
+def find_pid(device: frida.core.Device, target: str) -> int:
+    """Find a running process by bundle ID, or else by process name.
+
+    Frida names an Android app's process after its label ("Spotify"), so a
+    bundle ID has to be looked up in the application list.
+    """
+    for app in device.enumerate_applications():
+        if app.identifier.lower() == target.lower():
+            if not app.pid:
+                raise RuntimeError(f"{app.identifier} is installed but not running. Use spawn=true to launch it.")
+            return app.pid
+    return device.get_process(target).pid
+
+
 def connect(
     target: str,
     device_id: str | None = None,
     spawn: bool = False,
     timeout_ms: int = 15000,
 ) -> dict:
-    """Connect to an app by name/bundle ID or PID."""
-    # Disconnect existing active session
-    active = registry.get_active()
-    if active:
-        registry.remove(active.id)
+    """Connect to an app by name/bundle ID or PID.
 
+    Other sessions stay connected. Reconnecting to the same process replaces its session.
+    """
     # Get device
     if device_id:
         device = frida.get_device(device_id)
     else:
         device = frida.get_usb_device(timeout=10)
 
+    # For USB devices the Frida ID is the ADB serial. Using it keeps ADB on the
+    # same device as Frida when several are plugged in.
+    adb_id = device.id if device.type == "usb" else device_id
+
     # Ensure SELinux is permissive
-    selinux_status = ensure_selinux_permissive(device_id)
+    selinux_status = ensure_selinux_permissive(adb_id)
 
-    # Determine if target is PID or name
-    pid = None
     spawn_method = None
-    try:
+    if target.isdecimal():
         pid = int(target)
-        frida_session = device.attach(pid)
-        target_name = target
-    except ValueError:
-        if spawn:
-            # Force stop the app
-            adb_shell(["am", "force-stop", target], device_id)
+    elif spawn:
+        # Force stop the app
+        adb_shell(["am", "force-stop", target], adb_id)
 
-            # Wait for process to die
-            for _ in range(10):
-                time_module.sleep(0.2)
-                if not adb_shell(["pidof", target], device_id):
-                    break
+        # Wait for process to die
+        for _ in range(10):
+            time_module.sleep(0.2)
+            if not adb_shell(["pidof", target], adb_id):
+                break
 
-            time_module.sleep(0.3)
+        time_module.sleep(0.3)
 
-            # Launch via monkey
-            adb_shell([
-                "monkey", "-p", target,
-                "-c", "android.intent.category.LAUNCHER", "1"
-            ], device_id)
+        # Launch via monkey
+        adb_shell(["monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1"], adb_id)
 
-            # Wait for PID
-            pid = wait_for_pid(target, device_id, timeout_ms)
-            frida_session = device.attach(pid)
-            spawn_method = "adb_launch"
-        else:
-            frida_session = device.attach(target)
-        target_name = target
+        pid = wait_for_pid(target, adb_id, timeout_ms)
+        spawn_method = "adb_launch"
+    else:
+        pid = find_pid(device, target)
 
-    # Load agent
-    agent_source = get_agent_source()
-    script = frida_session.create_script(agent_source)
-
-    actual_pid = pid
-    if actual_pid is None:
-        try:
-            actual_pid = frida_session._impl.pid
-        except Exception:
-            actual_pid = 0
-
-    script.load()
+    frida_session = device.attach(pid)
+    try:
+        script = frida_session.create_script(get_agent_source())
+        script.load()
+    except Exception:
+        frida_session.detach()
+        raise
     api = script.exports_sync
 
     # Register session
+    registry.remove_stale(device.id, pid)
     fs = registry.create(
         device=device,
         session=frida_session,
         api=api,
-        target=target_name,
-        pid=actual_pid,
+        target=target,
+        pid=pid,
     )
 
     # Message handler
@@ -150,8 +151,8 @@ def connect(
         "status": "connected",
         "session_id": fs.id,
         "device": device.name,
-        "target": target_name,
-        "pid": actual_pid,
+        "target": target,
+        "pid": pid,
         "selinux": selinux_status,
     }
     if spawn_method:
@@ -159,14 +160,18 @@ def connect(
     return result
 
 
-def disconnect() -> dict:
-    """Disconnect from current session."""
+def disconnect(session_id: str | None = None) -> dict:
+    """Disconnect a session (default: the active one)."""
+    fs = registry.get(session_id) if session_id is not None else registry.get_active()
+    if fs is None:
+        return {"status": "not_connected"}
+    registry.remove(fs.id)
     active = registry.get_active()
-    if active:
-        session_id = active.id
-        registry.remove(session_id)
-        return {"status": "disconnected", "session_id": session_id}
-    return {"status": "not_connected"}
+    return {
+        "status": "disconnected",
+        "session_id": fs.id,
+        "active_session_id": active.id if active else None,
+    }
 
 
 def list_sessions() -> list[dict]:
@@ -187,20 +192,22 @@ def switch_session(session_id: str) -> dict:
     return {"status": "error", "message": f"Session {session_id} not found"}
 
 
-def is_connected() -> dict:
-    """Check if Frida session is still alive and healthy."""
-    fs = registry.get_active()
+def is_connected(session_id: str | None = None) -> dict:
+    """Check if a Frida session (default: the active one) is still alive and healthy."""
+    fs = registry.get(session_id) if session_id is not None else registry.get_active()
     if fs is None:
         return {"connected": False, "reason": "no_session"}
 
+    if not fs.is_alive():
+        return {"connected": False, "reason": "session_detached"}
+
     try:
-        pid = fs.session._impl.pid
         modules = fs.api.memory_list_modules()
         module_count = len(modules) if modules else 0
         return {
             "connected": True,
             "session_id": fs.id,
-            "pid": pid,
+            "pid": fs.pid,
             "device": fs.device.name,
             "module_count": module_count,
         }

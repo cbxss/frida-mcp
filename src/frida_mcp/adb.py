@@ -29,7 +29,8 @@ def ensure_selinux_permissive(device_id: str | None = None) -> str:
     current = adb_shell(["su", "-c", "getenforce"], device_id)
     if current.lower() == "permissive":
         return "already_permissive"
-    adb_shell(["su", "-c", "setenforce 0"], device_id)
+    # adb joins its arguments into one string for the device shell, so quote the command.
+    adb_shell(["su", "-c", "'setenforce 0'"], device_id)
     new_mode = adb_shell(["su", "-c", "getenforce"], device_id)
     return f"set_to_{new_mode.lower()}"
 
