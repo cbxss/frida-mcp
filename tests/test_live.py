@@ -22,11 +22,17 @@ except FileNotFoundError as e:
     pytest.skip(str(e), allow_module_level=True)
 
 @pytest.fixture
-def target():
-    proc = subprocess.Popen(["sleep", "300"])
-    yield proc.pid
-    proc.kill()
-    proc.wait()
+def targets():
+    procs = [subprocess.Popen(["sleep", "300"]) for _ in range(2)]
+    yield [proc.pid for proc in procs]
+    for proc in procs:
+        proc.kill()
+        proc.wait()
+
+
+@pytest.fixture
+def target(targets):
+    return targets[0]
 
 
 @pytest.fixture(params=["auto", "legacy"])
@@ -87,3 +93,37 @@ async def test_attach_inspect_patch_and_hook(client, target):
         else:
             pytest.fail("the dead session is still reported as connected")
         assert (await call("disconnect"))["status"] == "disconnected"
+
+
+async def test_two_sessions_at_once(client, targets):
+    async with client:
+
+        async def call(name, /, **arguments):
+            result = await client.call_tool(name, arguments)
+            assert not result.is_error, result.content[0].text
+            return result.structured_content
+
+        async def pid_of(**arguments):
+            return (await call("run_script", js_code="send(Process.id)", **arguments))["messages"][0]
+
+        first, second = [(await call("connect", target=str(pid), device_id="local"))["session_id"] for pid in targets]
+        assert {s["id"]: s["active"] for s in (await call("list_sessions"))["result"]} == {first: False, second: True}
+
+        # Each call reaches the process it names; the default is the last one connected.
+        assert await pid_of(session_id=first) == targets[0]
+        assert await pid_of(session_id=second) == targets[1]
+        assert await pid_of() == targets[1]
+        await call("switch_session", session_id=first)
+        assert await pid_of() == targets[0]
+
+        # Hooks belong to one session.
+        await call("install_hook", js_code="send('one')", session_id=first)
+        assert (await call("get_hook_messages", session_id=second))["count"] == 0
+        assert (await call("get_hook_messages", session_id=first))["count"] == 1
+
+        # Reconnecting to a process replaces only its own session.
+        again = (await call("connect", target=str(targets[0]), device_id="local"))["session_id"]
+        assert {s["id"] for s in (await call("list_sessions"))["result"]} == {again, second}
+
+        assert (await call("disconnect", session_id=again))["active_session_id"] == second
+        assert await pid_of() == targets[1]

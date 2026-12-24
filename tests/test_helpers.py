@@ -114,6 +114,27 @@ class TestGetSession:
         with pytest.raises(RuntimeError, match="Not connected"):
             get_session()
 
+    def _create(self, target, detached=False):
+        session = MagicMock(is_detached=detached)
+        return _registry.create(MagicMock(), session, MagicMock(), target, 1)
+
+    def test_selects_by_id(self):
+        first, second = self._create("one"), self._create("two")
+        assert get_session() == second
+        assert get_session(first.id) == first
+        assert get_api(first.id) == first.api
+
+    def test_unknown_id_raises(self):
+        self._create("one")
+        with pytest.raises(RuntimeError, match="Session nope not found"):
+            get_session("nope")
+
+    def test_dead_session_error_names_the_new_active_one(self):
+        first = self._create("one")
+        self._create("two", detached=True)
+        with pytest.raises(RuntimeError, match=rf"two.*disconnected.*now {first.id} \(one\)"):
+            get_session()
+
     def test_returns_session_when_connected(self):
         mock_device = MagicMock()
         mock_device.name = "Device"

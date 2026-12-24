@@ -25,7 +25,8 @@ mcp = MCPServer(
     version=__version__,
     instructions=(
         "Call connect (or spawn_and_attach) before any memory, Java, hook or file tool. "
-        "Those tools act on the active session; use switch_session to change it."
+        "Several sessions can be open at once. Pass the session_id that connect returned to choose one; "
+        "without it, a tool acts on the active session, which is the last one connected or switched to."
     ),
     # The tool list is fixed for the life of the process.
     cache_hints={"tools/list": CacheHint(ttl_ms=3_600_000, scope="public")},
@@ -40,6 +41,9 @@ ADDITIVE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_wo
 DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
 DeviceId = Annotated[str | None, Field(description="Device ID (optional, defaults to USB)")]
+SessionId = Annotated[
+    str | None, Field(description="Session ID from connect or list_sessions (optional, defaults to the active session)")
+]
 Package = Annotated[str, Field(description="App package name (e.g., 'com.spotify.music')")]
 ClassName = Annotated[str, Field(description="Full Java class name (e.g., 'javax.crypto.Cipher')")]
 Address = Annotated[str, Field(description="Memory address (e.g., '0x12345678')")]
@@ -98,7 +102,7 @@ def list_apps(device_id: DeviceId = None) -> list[dict[str, Any]]:
 
 
 @tool(
-    "Connect to an app by bundle ID, name, or PID. Must call this before using other tools. When spawn=True, uses reliable adb-based launch instead of Frida spawn.",
+    "Connect to an app by bundle ID, name, or PID. Must call this before using other tools. Existing sessions to other processes stay connected. When spawn=True, uses reliable adb-based launch instead of Frida spawn.",
     DESTRUCTIVE,
 )
 def connect(
@@ -110,14 +114,14 @@ def connect(
     return device.connect(target, device_id, spawn, timeout_ms)
 
 
-@tool("Disconnect from the current session", DESTRUCTIVE)
-def disconnect() -> dict[str, Any]:
-    return device.disconnect()
+@tool("Disconnect a session. Without session_id, disconnects the active one.", DESTRUCTIVE)
+def disconnect(session_id: SessionId = None) -> dict[str, Any]:
+    return device.disconnect(session_id)
 
 
 @tool("Check if Frida session is still alive and healthy. Returns connection status, PID, and device info.", READ_ONLY)
-def is_connected() -> dict[str, Any]:
-    return device.is_connected()
+def is_connected(session_id: SessionId = None) -> dict[str, Any]:
+    return device.is_connected(session_id)
 
 
 @tool("List all active Frida sessions. Supports multi-device workflows.", READ_ONLY)
@@ -166,43 +170,51 @@ def spawn_and_attach(
 # Memory
 
 @tool("List all loaded modules (libraries) in the process", READ_ONLY)
-def memory_list_modules() -> list[dict[str, Any]]:
-    return memory.memory_list_modules()
+def memory_list_modules(session_id: SessionId = None) -> list[dict[str, Any]]:
+    return memory.memory_list_modules(session_id)
 
 
 @tool("List exports (functions) from a specific module", READ_ONLY)
 def memory_list_exports(
     module_name: Annotated[str, Field(description="Name of the module (e.g., 'libc.so')")],
+    session_id: SessionId = None,
 ) -> list[dict[str, Any]]:
-    return memory.memory_list_exports(module_name)
+    return memory.memory_list_exports(module_name, session_id)
 
 
 @tool("Search process memory for a pattern", READ_ONLY)
 def memory_search(
     pattern: Annotated[str, Field(description="Hex pattern (e.g., '41 42 43') or string to search")],
     is_string: Annotated[bool, Field(description="Treat pattern as string instead of hex")] = False,
+    session_id: SessionId = None,
 ) -> list[dict[str, Any]]:
-    return memory.memory_search(pattern, is_string)
+    return memory.memory_search(pattern, is_string, session_id)
 
 
 @tool("Read memory at a specific address. Returns a hex string.", READ_ONLY)
-def memory_read(address: Address, size: Annotated[int, Field(description="Number of bytes to read")]) -> str:
-    return memory.memory_read(address, size)
+def memory_read(
+    address: Address,
+    size: Annotated[int, Field(description="Number of bytes to read")],
+    session_id: SessionId = None,
+) -> str:
+    return memory.memory_read(address, size, session_id)
 
 
 @tool("Write bytes to memory address (for patching)", DESTRUCTIVE)
 def memory_write(
     address: Address,
     hex_bytes: Annotated[str, Field(description="Hex bytes to write (e.g., 'deadbeef')")],
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return memory.memory_write(address, hex_bytes)
+    return memory.memory_write(address, hex_bytes, session_id)
 
 
 @tool("Get base address of a module by name (partial match). Returns {module: {name, base, size, path}}", READ_ONLY)
 def get_module_base(
     name: Annotated[str, Field(description="Module name or partial match (e.g., 'akamai', 'libc')")],
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return memory.get_module_base(name)
+    return memory.get_module_base(name, session_id)
 
 
 # Android
@@ -210,13 +222,14 @@ def get_module_base(
 @tool("List loaded Java classes, optionally filtered by pattern", READ_ONLY)
 def android_list_classes(
     pattern: Annotated[str | None, Field(description="Filter pattern (e.g., 'crypto', 'javax')")] = None,
+    session_id: SessionId = None,
 ) -> list[str]:
-    return android.android_list_classes(pattern)
+    return android.android_list_classes(pattern, session_id)
 
 
 @tool("List methods of a Java class", READ_ONLY)
-def android_list_methods(class_name: ClassName) -> list[str]:
-    return android.android_list_methods(class_name)
+def android_list_methods(class_name: ClassName, session_id: SessionId = None) -> list[str]:
+    return android.android_list_methods(class_name, session_id)
 
 
 @tool("Hook a Java method to monitor calls. Logs arguments, return values, and optionally backtraces.", ADDITIVE)
@@ -226,46 +239,52 @@ def android_hook_method(
     dump_args: Annotated[bool, Field(description="Log arguments")] = True,
     dump_return: Annotated[bool, Field(description="Log return value")] = True,
     dump_backtrace: Annotated[bool, Field(description="Log stack trace")] = False,
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return android.android_hook_method(class_name, method_name, dump_args, dump_return, dump_backtrace)
+    return android.android_hook_method(class_name, method_name, dump_args, dump_return, dump_backtrace, session_id)
 
 
 @tool("Search for Java classes matching a pattern", READ_ONLY)
 def android_search_classes(
     pattern: Annotated[str, Field(description="Search pattern (e.g., 'akamai', 'crypto')")],
+    session_id: SessionId = None,
 ) -> list[str]:
-    return android.android_search_classes(pattern)
+    return android.android_search_classes(pattern, session_id)
 
 
 @tool("Disable SSL certificate pinning to allow traffic interception", DESTRUCTIVE)
-def android_ssl_pinning_disable() -> dict[str, Any]:
-    return android.android_ssl_pinning_disable()
+def android_ssl_pinning_disable(session_id: SessionId = None) -> dict[str, Any]:
+    return android.android_ssl_pinning_disable(session_id)
 
 
 @tool("Get the current foreground activity", READ_ONLY)
-def android_get_current_activity() -> str:
-    return android.android_get_current_activity()
+def android_get_current_activity(session_id: SessionId = None) -> str:
+    return android.android_get_current_activity(session_id)
 
 
 @tool("Dump all methods, fields, and constructors of a Java class", READ_ONLY)
-def dump_class(class_name: ClassName) -> dict[str, Any]:
-    return android.dump_class(class_name)
+def dump_class(class_name: ClassName, session_id: SessionId = None) -> dict[str, Any]:
+    return android.dump_class(class_name, session_id)
 
 
 @tool("Search Java heap for live instances of a class", READ_ONLY)
 def heap_search(
     class_name: ClassName,
     max_results: Annotated[int, Field(description="Max instances to return")] = 10,
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return android.heap_search(class_name, max_results)
+    return android.heap_search(class_name, max_results, session_id)
 
 
 @tool(
     "Run arbitrary Java code within Java.performNow context. Has access to Java.use(), Java.choose(), send(), etc. Return value is the result of the last expression.",
     DESTRUCTIVE,
 )
-def run_java(code: Annotated[str, Field(description="JavaScript code to run within Java context")]) -> Any:
-    return android.run_java(code)
+def run_java(
+    code: Annotated[str, Field(description="JavaScript code to run within Java context")],
+    session_id: SessionId = None,
+) -> Any:
+    return android.run_java(code, session_id)
 
 
 # Files
@@ -273,21 +292,23 @@ def run_java(code: Annotated[str, Field(description="JavaScript code to run with
 @tool("List files in a directory on the device", READ_ONLY)
 def file_ls(
     path: Annotated[str, Field(description="Directory path (default: current dir)")] = ".",
+    session_id: SessionId = None,
 ) -> list[dict[str, Any]]:
-    return files.file_ls(path)
+    return files.file_ls(path, session_id)
 
 
 @tool("Read a text file from the device", READ_ONLY)
-def file_read(path: Annotated[str, Field(description="File path on device")]) -> str:
-    return files.file_read(path)
+def file_read(path: Annotated[str, Field(description="File path on device")], session_id: SessionId = None) -> str:
+    return files.file_read(path, session_id)
 
 
 @tool("Download a file from device to local machine", DESTRUCTIVE)
 def file_download(
     remote_path: Annotated[str, Field(description="File path on device")],
     local_path: Annotated[str, Field(description="Local destination path")],
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return files.file_download(remote_path, local_path)
+    return files.file_download(remote_path, local_path, session_id)
 
 
 # Scripts and hooks
@@ -296,8 +317,11 @@ def file_download(
     "Execute custom Frida JavaScript code. Java bridge is auto-imported, so Java.perform(), Java.use(), etc. work directly.",
     DESTRUCTIVE,
 )
-def run_script(js_code: Annotated[str, Field(description="JavaScript code to execute")]) -> dict[str, Any]:
-    return hooks.run_script(js_code)
+def run_script(
+    js_code: Annotated[str, Field(description="JavaScript code to execute")],
+    session_id: SessionId = None,
+) -> dict[str, Any]:
+    return hooks.run_script(js_code, session_id=session_id)
 
 
 @tool(
@@ -307,30 +331,32 @@ def run_script(js_code: Annotated[str, Field(description="JavaScript code to exe
 def install_hook(
     js_code: Annotated[str, Field(description="JavaScript hook code to install")],
     name: Annotated[str | None, Field(description="Optional name for this hook")] = None,
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return hooks.install_hook(js_code, name)
+    return hooks.install_hook(js_code, name, session_id)
 
 
 @tool("Get collected messages from persistent hooks installed via install_hook", DESTRUCTIVE)
 def get_hook_messages(
     clear: Annotated[bool, Field(description="Clear messages after retrieving")] = False,
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return hooks.get_hook_messages(clear)
+    return hooks.get_hook_messages(clear, session_id)
 
 
 @tool("Clear the hook message buffer without retrieving", DESTRUCTIVE)
-def clear_hook_messages() -> dict[str, Any]:
-    return hooks.clear_hook_messages()
+def clear_hook_messages(session_id: SessionId = None) -> dict[str, Any]:
+    return hooks.clear_hook_messages(session_id)
 
 
 @tool("Unload all persistent hook scripts", DESTRUCTIVE)
-def uninstall_hooks() -> dict[str, Any]:
-    return hooks.uninstall_hooks()
+def uninstall_hooks(session_id: SessionId = None) -> dict[str, Any]:
+    return hooks.uninstall_hooks(session_id)
 
 
 @tool("List all installed persistent hooks with their names and indices", READ_ONLY)
-def list_hooks() -> list[dict[str, Any]]:
-    return hooks.list_hooks()
+def list_hooks(session_id: SessionId = None) -> list[dict[str, Any]]:
+    return hooks.list_hooks(session_id)
 
 
 @tool("Hook a native function by module+offset. Messages collected via get_hook_messages().", ADDITIVE)
@@ -338,5 +364,6 @@ def hook_native(
     module: Annotated[str, Field(description="Module name (partial match ok)")],
     offset: Annotated[str, Field(description="Hex offset from module base (e.g., '0x1234')")],
     name: Annotated[str | None, Field(description="Optional hook name for identification")] = None,
+    session_id: SessionId = None,
 ) -> dict[str, Any]:
-    return hooks.hook_native(module, offset, name)
+    return hooks.hook_native(module, offset, name, session_id)

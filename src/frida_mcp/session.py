@@ -145,6 +145,13 @@ class SessionRegistry:
                 return True
             return False
 
+    def remove_stale(self, device_id: str, pid: int):
+        """Remove dead sessions, and any session already attached to this process."""
+        with self._lock:
+            for fs in list(self._sessions.values()):
+                if not fs.is_alive() or (fs.device.id == device_id and fs.pid == pid):
+                    self.remove(fs.id)
+
     def list_sessions(self) -> list[dict]:
         """List all sessions with their info."""
         with self._lock:
@@ -173,23 +180,26 @@ class SessionRegistry:
 registry = SessionRegistry()
 
 
-def get_api():
-    """Get the current Frida RPC API or raise error."""
-    fs = registry.get_active()
-    if fs is None:
-        raise RuntimeError("Not connected. Use 'connect' tool first.")
+def get_session(session_id: str | None = None) -> FridaSession:
+    """Get a session by ID, or the active one, or raise an error."""
+    if session_id is not None:
+        fs = registry.get(session_id)
+        if fs is None:
+            raise RuntimeError(f"Session {session_id} not found. Use 'list_sessions' to see available sessions.")
+    else:
+        fs = registry.get_active()
+        if fs is None:
+            raise RuntimeError("Not connected. Use 'connect' tool first.")
+
     if not fs.is_alive():
         registry.remove(fs.id)
-        raise RuntimeError("Session disconnected unexpectedly. Use 'connect' to reconnect.")
-    return fs.api
-
-
-def get_session() -> FridaSession:
-    """Get the current FridaSession or raise error."""
-    fs = registry.get_active()
-    if fs is None:
-        raise RuntimeError("Not connected. Use 'connect' tool first.")
-    if not fs.is_alive():
-        registry.remove(fs.id)
-        raise RuntimeError("Session disconnected unexpectedly. Use 'connect' to reconnect.")
+        message = f"Session {fs.id} ({fs.target}) disconnected unexpectedly. Use 'connect' to reconnect."
+        if active := registry.get_active():
+            message += f" The active session is now {active.id} ({active.target})."
+        raise RuntimeError(message)
     return fs
+
+
+def get_api(session_id: str | None = None):
+    """Get the Frida RPC API of a session (default: the active one) or raise an error."""
+    return get_session(session_id).api

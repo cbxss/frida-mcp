@@ -61,12 +61,10 @@ def connect(
     spawn: bool = False,
     timeout_ms: int = 15000,
 ) -> dict:
-    """Connect to an app by name/bundle ID or PID."""
-    # Disconnect existing active session
-    active = registry.get_active()
-    if active:
-        registry.remove(active.id)
+    """Connect to an app by name/bundle ID or PID.
 
+    Other sessions stay connected. Reconnecting to the same process replaces its session.
+    """
     # Get device
     if device_id:
         device = frida.get_device(device_id)
@@ -125,6 +123,7 @@ def connect(
     api = script.exports_sync
 
     # Register session
+    registry.remove_stale(device.id, actual_pid)
     fs = registry.create(
         device=device,
         session=frida_session,
@@ -159,14 +158,18 @@ def connect(
     return result
 
 
-def disconnect() -> dict:
-    """Disconnect from current session."""
+def disconnect(session_id: str | None = None) -> dict:
+    """Disconnect a session (default: the active one)."""
+    fs = registry.get(session_id) if session_id is not None else registry.get_active()
+    if fs is None:
+        return {"status": "not_connected"}
+    registry.remove(fs.id)
     active = registry.get_active()
-    if active:
-        session_id = active.id
-        registry.remove(session_id)
-        return {"status": "disconnected", "session_id": session_id}
-    return {"status": "not_connected"}
+    return {
+        "status": "disconnected",
+        "session_id": fs.id,
+        "active_session_id": active.id if active else None,
+    }
 
 
 def list_sessions() -> list[dict]:
@@ -187,9 +190,9 @@ def switch_session(session_id: str) -> dict:
     return {"status": "error", "message": f"Session {session_id} not found"}
 
 
-def is_connected() -> dict:
-    """Check if Frida session is still alive and healthy."""
-    fs = registry.get_active()
+def is_connected(session_id: str | None = None) -> dict:
+    """Check if a Frida session (default: the active one) is still alive and healthy."""
+    fs = registry.get(session_id) if session_id is not None else registry.get_active()
     if fs is None:
         return {"connected": False, "reason": "no_session"}
 

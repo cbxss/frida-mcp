@@ -24,16 +24,16 @@ ARGUMENTS = [
     ),
     ("spawn_and_attach", "device.spawn_and_attach", {"package": "app"}, ("app", None, 3000)),
     ("launch_app", "adb.launch_app", {"package": "app"}, ("app", None, None, 10000)),
-    ("memory_write", "memory.memory_write", {"address": "0x1", "hex_bytes": "ff"}, ("0x1", "ff")),
+    ("memory_write", "memory.memory_write", {"address": "0x1", "hex_bytes": "ff"}, ("0x1", "ff", None)),
     (
         "android_hook_method",
         "android.android_hook_method",
         {"class_name": "C", "method_name": "m", "dump_args": False, "dump_backtrace": True},
-        ("C", "m", False, True, True),
+        ("C", "m", False, True, True, None),
     ),
-    ("heap_search", "android.heap_search", {"class_name": "C"}, ("C", 10)),
-    ("install_hook", "hooks.install_hook", {"js_code": "x"}, ("x", None)),
-    ("hook_native", "hooks.hook_native", {"module": "m", "offset": "0x1"}, ("m", "0x1", None)),
+    ("heap_search", "android.heap_search", {"class_name": "C"}, ("C", 10, None)),
+    ("install_hook", "hooks.install_hook", {"js_code": "x", "session_id": "s1"}, ("x", None, "s1")),
+    ("hook_native", "hooks.hook_native", {"module": "m", "offset": "0x1"}, ("m", "0x1", None, None)),
 ]
 
 
@@ -77,3 +77,19 @@ async def test_invalid_arguments_do_not_run_the_tool(client):
             result = await client.call_tool("memory_read", {"address": "0x1000"})
     assert result.is_error
     mock.assert_not_called()
+
+
+async def test_every_session_tool_takes_a_session_id():
+    without = {
+        "list_devices",
+        "list_processes",
+        "list_apps",
+        "connect",
+        "list_sessions",
+        "get_pid",
+        "launch_app",
+        "stop_app",
+        "spawn_and_attach",
+    }
+    tools = await mcp.list_tools()
+    assert {t.name for t in tools if "session_id" not in t.input_schema["properties"]} == without

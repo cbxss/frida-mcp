@@ -21,9 +21,9 @@ def create_script(fs: FridaSession, js_code: str):
     return fs.session.create_script(js_code)
 
 
-def run_script_sync(js_code: str, timeout_ms: int = 5000):
+def run_script_sync(js_code: str, timeout_ms: int = 5000, session_id: str | None = None):
     """Run a Frida script and wait for it to send a result."""
-    fs = get_session()
+    fs = get_session(session_id)
 
     script = create_script(fs, js_code)
     result = {"payload": None, "error": None}
@@ -55,9 +55,9 @@ def run_script_sync(js_code: str, timeout_ms: int = 5000):
     return result["payload"]
 
 
-def run_script(js_code: str, timeout_ms: int = 2000):
+def run_script(js_code: str, timeout_ms: int = 2000, session_id: str | None = None):
     """Execute custom Frida JavaScript code and collect messages."""
-    fs = get_session()
+    fs = get_session(session_id)
 
     script = create_script(fs, js_code)
     result = {"messages": []}
@@ -99,9 +99,9 @@ def run_script(js_code: str, timeout_ms: int = 2000):
     return result
 
 
-def install_hook(js_code: str, name: str = None) -> dict:
+def install_hook(js_code: str, name: str = None, session_id: str | None = None) -> dict:
     """Install a persistent hook script that stays active and collects messages."""
-    fs = get_session()
+    fs = get_session(session_id)
 
     script = create_script(fs, js_code)
     hook_name = name or f"hook_{len(fs.persistent_scripts)}"
@@ -125,9 +125,9 @@ def install_hook(js_code: str, name: str = None) -> dict:
     }
 
 
-def get_hook_messages(clear: bool = False) -> dict:
+def get_hook_messages(clear: bool = False, session_id: str | None = None) -> dict:
     """Get collected messages from persistent hooks."""
-    fs = get_session()
+    fs = get_session(session_id)
     messages = fs.get_messages(clear=clear)
     return {
         "count": len(messages),
@@ -136,16 +136,16 @@ def get_hook_messages(clear: bool = False) -> dict:
     }
 
 
-def clear_hook_messages() -> dict:
+def clear_hook_messages(session_id: str | None = None) -> dict:
     """Clear the hook message buffer."""
-    fs = get_session()
+    fs = get_session(session_id)
     count = fs.clear_messages()
     return {"cleared": count, "session_id": fs.id}
 
 
-def uninstall_hooks() -> dict:
+def uninstall_hooks(session_id: str | None = None) -> dict:
     """Unload all persistent hook scripts."""
-    fs = get_session()
+    fs = get_session(session_id)
 
     count = len(fs.persistent_scripts)
     for hook in fs.persistent_scripts:
@@ -158,15 +158,15 @@ def uninstall_hooks() -> dict:
     return {"uninstalled": count, "session_id": fs.id}
 
 
-def list_hooks() -> list[dict]:
+def list_hooks(session_id: str | None = None) -> list[dict]:
     """List all installed persistent hooks."""
-    fs = get_session()
+    fs = get_session(session_id)
     return [{"name": h["name"], "index": i} for i, h in enumerate(fs.persistent_scripts)]
 
 
-def hook_native(module: str, offset: str, name: str = None) -> dict:
+def hook_native(module: str, offset: str, name: str = None, session_id: str | None = None) -> dict:
     """Hook a native function by module name + offset."""
-    fs = get_session()
+    fs = get_session(session_id)
 
     hook_name = name or f"native_{module}_{offset}"
 
