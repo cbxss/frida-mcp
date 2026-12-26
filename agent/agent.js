@@ -3,20 +3,6 @@ import Java from "frida-java-bridge";
 // Frida 17 has no global Java; code evaluated by runJava expects one.
 globalThis.Java = Java;
 
-// Reading Java.available throws when the bridge doesn't support this runtime.
-// Only the Java operations should fail then, not the whole agent.
-function requireJava() {
-    let available;
-    try {
-        available = Java.available;
-    } catch (e) {
-        throw new Error("Java runtime not supported by frida-java-bridge: " + e.message);
-    }
-    if (!available) {
-        throw new Error("Java runtime not available");
-    }
-}
-
 // Describe a hooked argument or return value. Byte arrays are shown as hex.
 function formatValue(value, type) {
     try {
@@ -31,7 +17,6 @@ function formatValue(value, type) {
 }
 
 rpc.exports = {
-    // Memory operations
     memoryListModules() {
         return Process.enumerateModules().map(m => ({
             name: m.name,
@@ -74,15 +59,12 @@ rpc.exports = {
     memoryRead(address, size) {
         const addr = ptr(address);
         const bytes = addr.readByteArray(size);
-        if (!bytes) return '';
         return Array.from(new Uint8Array(bytes))
             .map(b => b.toString(16).padStart(2, '0'))
             .join('');
     },
 
-    // Android/Java hooking
     androidHookingGetClasses() {
-        requireJava();
         const classes = [];
         Java.performNow(() => {
             Java.enumerateLoadedClasses({
@@ -96,7 +78,6 @@ rpc.exports = {
     },
 
     androidHookingGetClassMethods(className) {
-        requireJava();
         const methods = [];
         Java.performNow(() => {
             const declaredMethods = Java.use(className).class.getDeclaredMethods();
@@ -107,25 +88,7 @@ rpc.exports = {
         return methods;
     },
 
-    androidHookingEnumerate(pattern) {
-        requireJava();
-        const results = [];
-        const lowerPattern = pattern.toLowerCase();
-        Java.performNow(() => {
-            Java.enumerateLoadedClasses({
-                onMatch(className) {
-                    if (className.toLowerCase().includes(lowerPattern)) {
-                        results.push(className);
-                    }
-                },
-                onComplete() {}
-            });
-        });
-        return results.slice(0, 100);
-    },
-
     androidHookingWatch(pattern, dumpArgs, dumpBacktrace, dumpReturn) {
-        requireJava();
         const parts = pattern.split('!');
         const className = parts[0];
         const methodName = parts[1] || '*';
@@ -177,7 +140,6 @@ rpc.exports = {
     },
 
     androidSslpinningDisable() {
-        requireJava();
         Java.performNow(() => {
             const TrustManager = Java.registerClass({
                 name: 'com.mcp.TrustManager',
@@ -205,7 +167,6 @@ rpc.exports = {
     },
 
     androidHookingGetCurrentActivity() {
-        requireJava();
         let activity = '';
         Java.performNow(() => {
             const thread = Java.use('android.app.ActivityThread').currentActivityThread();
@@ -224,9 +185,7 @@ rpc.exports = {
         return activity;
     },
 
-    // File operations
     fileLs(path) {
-        requireJava();
         const results = [];
         Java.performNow(() => {
             const File = Java.use('java.io.File');
@@ -247,7 +206,6 @@ rpc.exports = {
     },
 
     fileRead(path) {
-        requireJava();
         let content = '';
         Java.performNow(() => {
             const FileInputStream = Java.use('java.io.FileInputStream');
@@ -272,47 +230,30 @@ rpc.exports = {
     },
 
     // Run arbitrary code within Java.performNow context
-    // Code should set `result` variable to return a value
     runJava(code) {
-        requireJava();
         let result = null;
-        let error = null;
         Java.performNow(() => {
-            try {
-                // Execute the code - it can use Java.use(), Java.choose(), etc.
-                // and should assign to `result` to return a value
-                result = eval(code);
-            } catch(e) {
-                error = e.message;
-            }
+            result = eval(code);
         });
-        if (error) {
-            throw new Error(error);
-        }
         return result;
     },
 
-    // Dump all methods, fields, and constructors of a Java class
     dumpClass(className) {
-        requireJava();
         const result = { methods: [], fields: [], constructors: [] };
         Java.performNow(() => {
             const clazz = Java.use(className);
             const jClass = clazz.class;
 
-            // Methods
             const methods = jClass.getDeclaredMethods();
             for (let i = 0; i < methods.length; i++) {
                 result.methods.push(methods[i].toString());
             }
 
-            // Fields
             const fields = jClass.getDeclaredFields();
             for (let i = 0; i < fields.length; i++) {
                 result.fields.push(fields[i].toString());
             }
 
-            // Constructors
             const ctors = jClass.getDeclaredConstructors();
             for (let i = 0; i < ctors.length; i++) {
                 result.constructors.push(ctors[i].toString());
@@ -321,9 +262,7 @@ rpc.exports = {
         return result;
     },
 
-    // Search Java heap for instances of a class
     heapSearch(className, maxResults) {
-        requireJava();
         const results = [];
         const limit = maxResults || 10;
         Java.performNow(() => {
@@ -344,31 +283,6 @@ rpc.exports = {
             });
         });
         return { instances: results };
-    },
-
-    // List Android Keystore entries
-    keystoreList() {
-        requireJava();
-        const entries = [];
-        let error = null;
-        Java.performNow(() => {
-            try {
-                const KeyStore = Java.use('java.security.KeyStore');
-                const ks = KeyStore.getInstance('AndroidKeyStore');
-                ks.load(null);
-                const aliases = ks.aliases();
-                while (aliases.hasMoreElements()) {
-                    const alias = aliases.nextElement();
-                    entries.push(alias.toString());
-                }
-            } catch (e) {
-                error = e.message;
-            }
-        });
-        if (error) {
-            return { keystore_entries: [], error: error };
-        }
-        return { keystore_entries: entries };
     }
 };
 

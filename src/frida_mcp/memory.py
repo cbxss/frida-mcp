@@ -7,13 +7,11 @@ from .session import get_api, with_timeout
 
 
 def memory_list_modules(session_id: str | None = None) -> list[dict]:
-    """List loaded modules in the process."""
     api = get_api(session_id)
     return with_timeout(lambda: api.memory_list_modules())
 
 
 def memory_list_exports(module_name: str, session_id: str | None = None) -> list[dict]:
-    """List exports from a module."""
     api = get_api(session_id)
     return with_timeout(lambda: api.memory_list_exports(module_name))
 
@@ -31,7 +29,6 @@ def memory_read(address: str, size: int, session_id: str | None = None) -> str:
 
 
 def memory_write(address: str, hex_bytes: str, session_id: str | None = None) -> dict:
-    """Write bytes to memory address."""
     js_code = '''
         var addr = ptr(''' + json.dumps(address) + ''');
         var bytes = ''' + json.dumps(hex_bytes) + ''';

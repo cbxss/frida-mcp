@@ -18,6 +18,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import __version__, adb, android, device, files, hooks, memory
+from .session import registry
 
 mcp = MCPServer(
     "frida-mcp",
@@ -126,7 +127,7 @@ def is_connected(session_id: SessionId = None) -> dict[str, Any]:
 
 @tool("List all active Frida sessions. Supports multi-device workflows.", READ_ONLY)
 def list_sessions() -> list[dict[str, Any]]:
-    return device.list_sessions()
+    return registry.list_sessions()
 
 
 @tool("Switch to a different active session by ID. Use list_sessions to see available sessions.", ADDITIVE)

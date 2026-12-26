@@ -4,13 +4,11 @@ from .session import get_api, with_timeout
 
 
 def file_ls(path: str = ".", session_id: str | None = None) -> list[dict]:
-    """List files in directory."""
     api = get_api(session_id)
     return with_timeout(lambda: api.file_ls(path))
 
 
 def file_read(path: str, session_id: str | None = None) -> str:
-    """Read a file from the device."""
     api = get_api(session_id)
     return with_timeout(lambda: api.file_read(path))
 
