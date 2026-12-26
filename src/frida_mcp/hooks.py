@@ -77,7 +77,7 @@ def run_script(js_code: str, timeout_ms: int = 2000, session_id: str | None = No
     timeout_sec = timeout_ms / 1000.0
     start = time_module.time()
 
-    first_event = message_event.wait(timeout=timeout_sec) or error_event.is_set()
+    first_event = message_event.wait(timeout=timeout_sec)
 
     if error_event.is_set():
         unload_script(script)
@@ -123,7 +123,6 @@ def install_hook(js_code: str, name: str = None, session_id: str | None = None) 
 
 
 def get_hook_messages(clear: bool = False, session_id: str | None = None) -> dict:
-    """Get collected messages from persistent hooks."""
     fs = get_session(session_id)
     messages = fs.get_messages(clear=clear)
     return {
@@ -134,14 +133,12 @@ def get_hook_messages(clear: bool = False, session_id: str | None = None) -> dic
 
 
 def clear_hook_messages(session_id: str | None = None) -> dict:
-    """Clear the hook message buffer."""
     fs = get_session(session_id)
     count = fs.clear_messages()
     return {"cleared": count, "session_id": fs.id}
 
 
 def uninstall_hooks(session_id: str | None = None) -> dict:
-    """Unload all persistent hook scripts."""
     fs = get_session(session_id)
 
     count = len(fs.persistent_scripts)
@@ -153,7 +150,6 @@ def uninstall_hooks(session_id: str | None = None) -> dict:
 
 
 def list_hooks(session_id: str | None = None) -> list[dict]:
-    """List all installed persistent hooks."""
     fs = get_session(session_id)
     return [{"name": h["name"], "index": i} for i, h in enumerate(fs.persistent_scripts)]
 
@@ -175,13 +171,11 @@ def hook_native(module: str, offset: str, name: str = None, session_id: str | No
             Interceptor.attach(addr, {
                 onEnter: function(args) {
                     var msg = "[''' + hook_name + '''] called";
-                    try {
-                        var a = [];
-                        for (var i = 0; i < 6; i++) {
-                            a.push("arg" + i + "=" + args[i]);
-                        }
-                        msg += " " + a.join(", ");
-                    } catch(e) {}
+                    var a = [];
+                    for (var i = 0; i < 6; i++) {
+                        a.push("arg" + i + "=" + args[i]);
+                    }
+                    msg += " " + a.join(", ");
                     send(msg);
                 },
                 onLeave: function(ret) {
@@ -194,16 +188,6 @@ def hook_native(module: str, offset: str, name: str = None, session_id: str | No
         }
     '''
 
-    script = create_script(fs, js_code)
-
-    def on_message(message, data):
-        if message["type"] == "send":
-            fs.add_message(hook_name, message["payload"])
-        elif message["type"] == "error":
-            fs.add_message(hook_name, message["stack"], is_error=True)
-
-    script.on("message", on_message)
-    script.load()
-    fs.persistent_scripts.append({"name": hook_name, "script": script})
+    install_hook(js_code, hook_name, fs.id)
 
     return {"status": "installed", "name": hook_name, "module": module, "offset": offset, "session_id": fs.id}

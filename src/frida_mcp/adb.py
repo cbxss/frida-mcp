@@ -5,21 +5,10 @@ import time as time_module
 
 
 def adb_shell(cmd: list[str], device_id: str | None = None) -> str:
-    """Run adb shell command and return output."""
     args = ["adb"]
     if device_id:
         args.extend(["-s", device_id])
     args.extend(["shell"] + cmd)
-    result = subprocess.run(args, capture_output=True, text=True)
-    return result.stdout.strip()
-
-
-def adb_cmd(cmd: list[str], device_id: str | None = None) -> str:
-    """Run adb command (not shell) and return output."""
-    args = ["adb"]
-    if device_id:
-        args.extend(["-s", device_id])
-    args.extend(cmd)
     result = subprocess.run(args, capture_output=True, text=True)
     return result.stdout.strip()
 
@@ -47,7 +36,6 @@ def wait_for_pid(package: str, device_id: str | None, timeout_ms: int = 10000) -
 
 
 def get_pid(package: str, device_id: str | None = None) -> dict:
-    """Get PID of running app by package name."""
     output = adb_shell(["pidof", package], device_id)
     if output:
         pid_str = output.split()[0]
@@ -88,6 +76,5 @@ def launch_app(
 
 
 def stop_app(package: str, device_id: str | None = None) -> dict:
-    """Force stop an app."""
     output = adb_shell(["am", "force-stop", package], device_id)
     return {"package": package, "stopped": True, "output": output}

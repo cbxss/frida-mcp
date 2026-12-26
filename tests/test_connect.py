@@ -58,7 +58,7 @@ def test_installed_but_not_running(usb, adb):
 
 def test_spawn_stops_launches_and_attaches_on_the_same_device(usb, adb):
     result = device.spawn_and_attach("com.spotify.music")
-    assert (result["pid"], result["spawn_method"]) == (777, "adb_launch")
+    assert result["pid"] == 777
     assert all(command[:4] == ["adb", "-s", "SERIAL1", "shell"] for command in adb)
     steps = [command[4:] for command in adb if command[4] in ("am", "monkey")]
     assert steps == [

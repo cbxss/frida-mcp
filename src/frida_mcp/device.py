@@ -11,7 +11,6 @@ from .session import registry
 
 
 def list_devices() -> list[dict]:
-    """List all available Frida devices."""
     devices = []
     for device in frida.enumerate_devices():
         devices.append({
@@ -23,7 +22,6 @@ def list_devices() -> list[dict]:
 
 
 def list_processes(device_id: str | None = None) -> list[dict]:
-    """List processes on a device."""
     if device_id:
         device = frida.get_device(device_id)
     else:
@@ -39,7 +37,6 @@ def list_processes(device_id: str | None = None) -> list[dict]:
 
 
 def list_apps(device_id: str | None = None) -> list[dict]:
-    """List installed applications on a device."""
     if device_id:
         device = frida.get_device(device_id)
     else:
@@ -79,7 +76,6 @@ def connect(
 
     Other sessions stay connected. Reconnecting to the same process replaces its session.
     """
-    # Get device
     if device_id:
         device = frida.get_device(device_id)
     else:
@@ -89,14 +85,11 @@ def connect(
     # same device as Frida when several are plugged in.
     adb_id = device.id if device.type == "usb" else device_id
 
-    # Ensure SELinux is permissive
     selinux_status = ensure_selinux_permissive(adb_id)
 
-    spawn_method = None
     if target.isdecimal():
         pid = int(target)
     elif spawn:
-        # Force stop the app
         adb_shell(["am", "force-stop", target], adb_id)
 
         # Wait for process to die
@@ -107,11 +100,9 @@ def connect(
 
         time_module.sleep(0.3)
 
-        # Launch via monkey
         adb_shell(["monkey", "-p", target, "-c", "android.intent.category.LAUNCHER", "1"], adb_id)
 
         pid = wait_for_pid(target, adb_id, timeout_ms)
-        spawn_method = "adb_launch"
     else:
         pid = find_pid(device, target)
 
@@ -124,7 +115,6 @@ def connect(
         raise
     api = script.exports_sync
 
-    # Register session
     registry.remove_stale(device.id, pid)
     fs = registry.create(
         device=device,
@@ -134,7 +124,6 @@ def connect(
         pid=pid,
     )
 
-    # Message handler
     def on_message(message, data):
         if message["type"] == "send":
             payload = message['payload']
@@ -147,7 +136,7 @@ def connect(
 
     script.on("message", on_message)
 
-    result = {
+    return {
         "status": "connected",
         "session_id": fs.id,
         "device": device.name,
@@ -155,9 +144,6 @@ def connect(
         "pid": pid,
         "selinux": selinux_status,
     }
-    if spawn_method:
-        result["spawn_method"] = spawn_method
-    return result
 
 
 def disconnect(session_id: str | None = None) -> dict:
@@ -174,13 +160,7 @@ def disconnect(session_id: str | None = None) -> dict:
     }
 
 
-def list_sessions() -> list[dict]:
-    """List all active Frida sessions."""
-    return registry.list_sessions()
-
-
 def switch_session(session_id: str) -> dict:
-    """Switch to a different active session by ID."""
     if registry.set_active(session_id):
         fs = registry.get(session_id)
         return {

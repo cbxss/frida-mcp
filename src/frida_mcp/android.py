@@ -14,7 +14,6 @@ def android_list_classes(pattern: str | None = None, session_id: str | None = No
 
 
 def android_list_methods(class_name: str, session_id: str | None = None) -> list[str]:
-    """List methods of a Java class."""
     api = get_api(session_id)
     return with_timeout(lambda: api.android_hooking_get_class_methods(class_name))
 
@@ -34,21 +33,17 @@ def android_hook_method(
     return {"status": "hooked", "target": target}
 
 
-def android_search_classes(pattern: str, session_id: str | None = None) -> list[dict]:
-    """Search for classes matching pattern."""
-    api = get_api(session_id)
-    return with_timeout(lambda: api.android_hooking_enumerate(pattern), timeout=10)
+def android_search_classes(pattern: str, session_id: str | None = None) -> list[str]:
+    return android_list_classes(pattern, session_id)[:100]
 
 
 def android_ssl_pinning_disable(session_id: str | None = None) -> dict:
-    """Disable SSL certificate pinning."""
     api = get_api(session_id)
     api.android_sslpinning_disable()
     return {"status": "ssl_pinning_disabled"}
 
 
 def android_get_current_activity(session_id: str | None = None) -> str:
-    """Get the current foreground activity."""
     api = get_api(session_id)
     return with_timeout(lambda: api.android_hooking_get_current_activity())
 

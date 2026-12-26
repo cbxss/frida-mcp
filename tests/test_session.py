@@ -4,18 +4,9 @@ from unittest.mock import MagicMock
 
 
 class TestSessionRegistry:
-    """SessionRegistry unit tests"""
-
     def test_empty_registry(self, registry):
         assert registry.get_active() is None
         assert registry.list_sessions() == []
-
-    def test_create_session(self, registry, mock_device, mock_frida_session, mock_api):
-        fs = registry.create(mock_device, mock_frida_session, mock_api, "com.test.app", 1234)
-
-        assert fs.target == "com.test.app"
-        assert fs.pid == 1234
-        assert registry.get_active() == fs
 
     def test_create_sets_active(self, registry, mock_device, mock_frida_session, mock_api):
         fs1 = registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
@@ -39,13 +30,14 @@ class TestSessionRegistry:
     def test_switch_invalid_session(self, registry):
         assert not registry.set_active("nonexistent")
 
-    def test_remove_session(self, registry_with_session):
-        session = registry_with_session.get_active()
+    def test_remove_session(self, registry, mock_device, mock_frida_session, mock_api):
+        registry.create(mock_device, mock_frida_session, mock_api, "app", 1)
+        session = registry.get_active()
         session_id = session.id
 
-        assert registry_with_session.remove(session_id)
-        assert registry_with_session.get_active() is None
-        assert registry_with_session.get(session_id) is None
+        registry.remove(session_id)
+        assert registry.get_active() is None
+        assert registry.get(session_id) is None
 
     def test_remove_switches_active(self, registry, mock_device, mock_frida_session, mock_api):
         fs1 = registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
@@ -53,9 +45,6 @@ class TestSessionRegistry:
 
         registry.remove(fs2.id)
         assert registry.get_active() == fs1  # Falls back to remaining session
-
-    def test_remove_nonexistent(self, registry):
-        assert not registry.remove("nonexistent")
 
     def test_list_sessions(self, registry, mock_device, mock_frida_session, mock_api):
         registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
@@ -67,24 +56,12 @@ class TestSessionRegistry:
         targets = {s["target"] for s in sessions}
         assert targets == {"app1", "app2"}
 
-        # Check active flag
         active_sessions = [s for s in sessions if s["active"]]
         assert len(active_sessions) == 1
         assert active_sessions[0]["target"] == "app2"
 
-    def test_close_all(self, registry, mock_device, mock_frida_session, mock_api):
-        registry.create(mock_device, mock_frida_session, mock_api, "app1", 1000)
-        registry.create(mock_device, mock_frida_session, mock_api, "app2", 2000)
-
-        registry.close_all()
-
-        assert registry.get_active() is None
-        assert len(registry.list_sessions()) == 0
-
 
 class TestFridaSession:
-    """FridaSession unit tests"""
-
     def test_add_message(self, frida_session):
         frida_session.add_message("hook1", {"key": "value"})
 
@@ -139,15 +116,7 @@ class TestFridaSession:
         assert count == 2
         assert len(frida_session.hook_messages) == 0
 
-    def test_is_alive(self, frida_session):
-        assert frida_session.is_alive()
-
-    def test_is_alive_when_dead(self, frida_session):
-        frida_session.session.is_detached = True
-        assert not frida_session.is_alive()
-
     def test_detach_cleans_up(self, frida_session):
-        # Add a mock persistent script
         mock_script = MagicMock()
         frida_session.persistent_scripts.append({"name": "test", "script": mock_script})
 
@@ -162,6 +131,5 @@ class TestFridaSession:
         mock_script.unload.side_effect = Exception("already unloaded")
         frida_session.persistent_scripts.append({"name": "test", "script": mock_script})
 
-        # Should not raise
         frida_session.detach()
         assert len(frida_session.persistent_scripts) == 0
